@@ -60,6 +60,11 @@ Known issues:
   crashes.
 - **Sound:** FM sound and sound LFOs aren't reproduced.
 - **No NETWORK mode.**
+- **DreamPSU:** on a Dreamcast fitted with a DreamPSU replacement power supply, the music can be garbled or
+  missing, voices and effects drop out, and forks can lead to the wrong stage. Reproduced on a PAL console: the
+  same disc and GDEMU work correctly with the original Dreamcast PSU. The port runs the console at full load and
+  streams from the disc throughout, which looks to be more than that supply copes with. Use the stock PSU or
+  another replacement ([#2](https://github.com/MisterPezz82/OutRunners-Dreamcast/issues/2)).
 
 ## Making the disc
 
