@@ -15,6 +15,9 @@ void dc_status_off(void);
 #define DC_VIDEO_240P 0
 #define DC_VIDEO_480P 1
 extern int dc_video_choice;
+/* OPTIONS > SCREEN: the picture moved x pixels right and y lines down (-16 to 16), kept across mode changes */
+void dc_screen_position(int x, int y);
+void dc_screen_apply(void);
 void dc_startup_screen(void);
 void dc_loading_progress(int thousandths, int next);
 void dc_loading_message(const char *message);

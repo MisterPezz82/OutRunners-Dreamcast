@@ -14,8 +14,12 @@ Dreamcast port. Upstream's own README is kept at [docs/UPSTREAM_README.md](docs/
 
 ## Status
 
-**Version 0.5.1.** Download it from [Releases](https://github.com/MisterPezz82/OutRunners-Dreamcast/releases).
+**Version 0.5.2.** Download it from [Releases](https://github.com/MisterPezz82/OutRunners-Dreamcast/releases).
 Played on a Dreamcast with GDEMU during development.
+
+New in 0.5.2: **the picture's place on a TV.** The 240p picture sits 10 lines higher (it was low on CRTs), and
+**OPTIONS > SCREEN** moves it left, right, up or down (16 steps each way, CENTRE to reset) to suit your TV; the
+setting is saved to the VMU with the others.
 
 New in 0.5.1: **a sharp picture at 240p.** On RGB/SCART, S-Video and composite the picture was blurred: the
 PowerVR's flicker filter, meant for 480i, was blending each line with its neighbours. It is now off in 1 player
@@ -74,7 +78,7 @@ You need:
   compiler and [mkdcdisc](https://gitlab.com/simulant/mkdcdisc) 0.0.4 or later.
 
 Using the release package
-([Releases](https://github.com/MisterPezz82/OutRunners-Dreamcast/releases), `OutRunners-DC-0.5.1.zip`):
+([Releases](https://github.com/MisterPezz82/OutRunners-Dreamcast/releases), `OutRunners-DC-0.5.2.zip`):
 - **Windows:** drag `orunners.zip` onto `make_disc.bat`, or run it and choose the zip.
 - **Linux/WSL:** `./make_disc.sh /path/to/orunners.zip`
 
@@ -99,7 +103,7 @@ Press Start on the title screen:
 | **ARCADE** | The arcade game, one player, free play |
 | **2 PLAYERS** | Both players in one race, side by side. Shown when a second controller is plugged in. |
 | **& KNUCKLES** | CLASSIC (the arcade game with a little more time; a second player can join with Start), TIME ATTACK (no time limit, racing your fastest run as a see-through ghost car), FULL (all the stages in one race), REVERSE (from a goal back to the start) |
-| **OPTIONS** | DIFFICULTY, TIME, VOLUME, SOUND TEST, STEERING (the stick's dead zone and sensitivity, the D-pad's steering speed, vibration, an input test), FPS, 2P MUSIC (in 2 PLAYERS, player 1's radio alone or both) |
+| **OPTIONS** | DIFFICULTY, TIME, VOLUME, SOUND TEST, STEERING (the stick's dead zone and sensitivity, the D-pad's steering speed, vibration, an input test), FPS, 2P MUSIC (in 2 PLAYERS, player 1's radio alone or both), SCREEN (the picture's place on a TV) |
 
 In a race, Start pauses the game: CONTINUE, RESTART or QUIT GAME. DIFFICULTY sets the traffic and rivals, and
 TIME sets the seconds each stage gives you. If the arcade game is too hard to finish, turn TIME down too.

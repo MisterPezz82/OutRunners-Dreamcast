@@ -117,6 +117,7 @@ void dc_startup_screen(void)
 	dc_video_choice = vga ? DC_VIDEO_480P : DC_VIDEO_240P;
 	/* the game's own modes: 320 x 240 doubled on a VGA box, the 262-line progressive mode at 15 kHz */
 	vid_set_mode(vga ? DM_320x240_VGA : DM_320x240_NTSC, PM_RGB565);
+	dc_screen_apply();
 	vid_clear(0, 0, 0);
 	started_ms = timer_ms_gettime64();
 	if (!load_splash())

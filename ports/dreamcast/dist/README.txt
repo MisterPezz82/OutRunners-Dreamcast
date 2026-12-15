@@ -1,4 +1,4 @@
-OutRunners for Dreamcast - version 0.5.1
+OutRunners for Dreamcast - version 0.5.2
 ========================================
 
 A native Dreamcast port of the OutRunners arcade game, built on the C reconstruction of the game
@@ -47,7 +47,8 @@ The title screen has the PC version's menu (press Start):
     OPTIONS               DIFFICULTY, TIME, SOUND (VOLUME, and MUSIC, EFFECTS and VOICE each on its
                           own), SOUND TEST, STEERING (the stick's dead zone and sensitivity, the
                           D-pad's steering speed, vibration, an input test), FPS, 2P MUSIC (in
-                          2 PLAYERS, player 1's radio alone or both)
+                          2 PLAYERS, player 1's radio alone or both), SCREEN (the picture's
+                          place on a TV: HORIZONTAL and VERTICAL, 16 steps each way, CENTRE)
 In a race, Start pauses: CONTINUE, RESTART or QUIT GAME.
 
 DIFFICULTY sets the traffic and rivals; TIME sets the seconds each stage gives you. If the arcade
@@ -135,6 +136,8 @@ Dreamcast, that is a bug worth reporting.
 
 Status
 ------
+Version 0.5.2: the 240p picture sits 10 lines higher (it was low on CRTs), and OPTIONS > SCREEN
+moves it left, right, up or down to suit your TV; the setting is saved to the VMU with the others.
 Version 0.5.1: a sharp picture at 240p. With an RGB/SCART, S-Video or composite cable the picture
 was blurred: the PowerVR's flicker filter, meant for 480i, was blending each line with its
 neighbours. It is now off in 1 player (2 PLAYERS, at 480i, keeps it). VGA was not affected.

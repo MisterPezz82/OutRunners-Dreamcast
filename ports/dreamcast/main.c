@@ -119,6 +119,8 @@ static void options_to_save(void) {
     dc_options[7] = (uint8_t)(s->music_volume + 1);
     dc_options[8] = (uint8_t)(s->effects_volume + 1);
     dc_options[9] = (uint8_t)(s->voice_volume + 1);
+    dc_options[10] = (uint8_t)(s->screen_x + 17);    /* (OPTIONS > SCREEN: 1-33, 0 an older save without it) */
+    dc_options[11] = (uint8_t)(s->screen_y + 17);
 }
 
 static void options_from_save(void) {
@@ -133,11 +135,14 @@ static void options_from_save(void) {
     if (dc_options[7] >= 1 && dc_options[7] <= 11) s->music_volume = dc_options[7] - 1;
     if (dc_options[8] >= 1 && dc_options[8] <= 11) s->effects_volume = dc_options[8] - 1;
     if (dc_options[9] >= 1 && dc_options[9] <= 11) s->voice_volume = dc_options[9] - 1;
+    if (dc_options[10] >= 1 && dc_options[10] <= 33) s->screen_x = dc_options[10] - 17;
+    if (dc_options[11] >= 1 && dc_options[11] <= 33) s->screen_y = dc_options[11] - 17;
 }
 
 static void options_apply(void) {
     dc_aica_set_volume(console_window_settings.volume);
     dc_fps_on = console_window_settings.fps;
+    dc_screen_position(console_window_settings.screen_x, console_window_settings.screen_y);
     {
         /* OPTIONS > SOUND's MUSIC, EFFECTS and VOICE: each MultiPCM sample's category gain, on the AICA's level
            (the YM3438's gain is the PC's mix alone: OutRunners never sounds it) */

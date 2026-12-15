@@ -223,6 +223,7 @@ typedef struct
 	int music_volume;      /* SOUND's MUSIC, EFFECTS and VOICE (issue 57): 0-10, 5 the game's own */
 	int effects_volume;
 	int voice_volume;
+	int screen_x, screen_y;    /* OPTIONS > SCREEN (ORUNNERS_SCREEN_POSITION, a TV's port): the picture moved right and down, -16 to 16 */
 	char name[CONSOLE_NAME_LENGTH + 1];    /* the player's, as the network's rooms show it */
 	bool both_radios;      /* OPTIONS > 2P MUSIC: the right seat's radio heard too, as the cabinets' (false: the left one's alone) */
 	bool fps;              /* OPTIONS > FPS: the frames a second at the picture's top right, and in a window's title */

@@ -570,6 +570,36 @@ static void set_video(int screens)
 		vid_set_mode(vga ? DM_320x240_VGA : DM_320x240_NTSC, PM_RGB565);
 	else
 		vid_set_mode(vga ? DM_640x480_VGA : DM_640x480_NTSC_IL, PM_RGB565);
+	dc_screen_apply();
+}
+
+/* OPTIONS > SCREEN: the picture moved on the TV by the video output's own registers (the bitmap window, and the
+   border window with it, so that nothing of the picture is cut off), from where the KOS mode puts them: a
+   step is a pixel of the game's picture across (two of the output's clocks) and a line down (a field's line
+   at 480i). Nothing is drawn differently: it costs nothing a frame */
+static int screen_x, screen_y;
+
+void dc_screen_position(int x, int y)
+{
+	screen_x = x < -16 ? -16 : (x > 16 ? 16 : x);
+	screen_y = y < -16 ? -16 : (y > 16 ? 16 : y);
+	dc_screen_apply();
+}
+
+void dc_screen_apply(void)
+{
+	const vid_mode_t *m = vid_mode;
+	if (!m) return;
+	/* 240p (any cable but VGA): KOS's 320 x 240 NTSC mode starts the frame at line 24 of 262 (and runs it past
+	   the last), so the game's 224 lines, 8 down in it (OY), began at line 32: 10 lower than the line 22 a 60 Hz
+	   TV picture starts on (a report on a CRT: "about 10 pixels" low). 0 0 here is that picture centred */
+	const int base_y = (m->height == 240 && !(m->flags & VID_INTERLACE) && dc_video_choice != DC_VIDEO_480P) ? -10 : 0;
+	const int dx = screen_x * 2, dy = screen_y + base_y;
+	const uint32_t y = (uint32_t)(m->bitmapy + dy);
+	PVR_SET(PVR_BITMAP_X, (uint32_t)(m->bitmapx + dx));
+	PVR_SET(PVR_BITMAP_Y, (m->flags & VID_PAL) ? ((y + 1) << 16) | y : (y << 16) | y);
+	PVR_SET(PVR_BORDER_X, (uint32_t)(m->borderx1 + dx) << 16 | (uint32_t)(m->borderx2 + dx));
+	PVR_SET(PVR_BORDER_Y, (uint32_t)(m->bordery1 + dy) << 16 | (uint32_t)(m->bordery2 + dy));
 }
 
 static void font_init(void);
