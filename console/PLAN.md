@@ -1031,6 +1031,9 @@ merged here; this repository adds console/, the ports and their documents.
   every Windows target with no warnings of the port's (MAME's gew.cpp's six, as before), the Anbernic's game (its
   SDL functions none newer than 2.0.12) and the Raspberry Pi's package built. Not tried: the devices, the
   Switch's, Android's, iOS's and macOS's builds.
+- 1.4.5: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v1.4.5.md: issues 72,
+  73 and 76 and the splash. The assets are 1.4.0's (the extraction's layout unchanged): the devices' games of
+  1.4.0 to 1.4.4 are taken.
 
 ## To do
 
