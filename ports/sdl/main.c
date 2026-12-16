@@ -191,6 +191,9 @@ static SDL_Window *window;
 static SDL_Renderer *renderer;
 static SDL_Texture *texture;
 static SDL_AudioStream *audio;    /* the sound's stream, on the default device */
+#ifndef ORUNNERS_SDL2_LAYER
+static SDL_AudioDeviceID audio_device;    /* (the default device, at its own format: open_audio) */
+#endif
 static SDL_Gamepad *controllers[PLAYERS];
 #ifndef ORUNNERS_CONSOLE
 static bool smooth;                   /* the arcade's F3: smooth pixels (the console's are OPTIONS > VIDEO's) */
@@ -2727,6 +2730,43 @@ static const char *load_android_pack(void)
 }
 #endif
 
+/* the sound's stream, from the mix's format to the default device's own (issue 76: SDL 3's stream opened with
+   the device, SDL_OpenAudioDeviceStream, opens the device at the mix's 55555 Hz, which the system's sound took
+   to the HDMI at 88200 Hz, and a TV that does not take that rate was silent); SDL 2's layer as before */
+static SDL_AudioStream *open_audio(const SDL_AudioSpec *wanted)
+{
+#ifdef ORUNNERS_SDL2_LAYER
+	return SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, wanted, NULL, NULL);
+#else
+	SDL_AudioStream *stream;
+	SDL_AudioSpec device_spec;
+	int device_frames;
+
+	audio_device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);    /* (at the device's format) */
+	if (!audio_device)
+		return NULL;
+	stream = SDL_CreateAudioStream(wanted, NULL);    /* (its output the device's, once bound) */
+	if (!stream || !SDL_BindAudioStream(audio_device, stream))
+	{
+		if (stream)
+			SDL_DestroyAudioStream(stream);
+		SDL_CloseAudioDevice(audio_device);
+		audio_device = 0;
+		return NULL;
+	}
+	SDL_PauseAudioDevice(audio_device);    /* (as SDL_OpenAudioDeviceStream's: resumed once the cushion is in) */
+#ifndef ORUNNERS_HANDHELD
+	if (SDL_GetAudioDeviceFormat(audio_device, &device_spec, &device_frames))
+		fprintf(stderr, "audio device: %d Hz, %d channels, %d sample frames\n", device_spec.freq, device_spec.channels,
+			device_frames);
+#else
+	(void)device_spec;
+	(void)device_frames;
+#endif
+	return stream;
+#endif
+}
+
 int main(int argc, char **argv)
 {
 	SDL_AudioSpec wanted;
@@ -3094,7 +3134,7 @@ int main(int argc, char **argv)
 	wanted.format = SDL_AUDIO_S16;
 	wanted.channels = 2;
 	SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "1024");
-	audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &wanted, NULL, NULL);
+	audio = open_audio(&wanted);
 #ifdef ORUNNERS_FRAMESKIP
 	if (audio)
 	{
@@ -3152,7 +3192,11 @@ int main(int argc, char **argv)
 	if (sound_hashes)
 		fclose(sound_hashes);
 	if (audio)
-		SDL_DestroyAudioStream(audio);    /* (its device with it) */
+		SDL_DestroyAudioStream(audio);
+#ifndef ORUNNERS_SDL2_LAYER
+	if (audio_device)
+		SDL_CloseAudioDevice(audio_device);
+#endif
 	if (vsync_on && program_frames() > 1)
 		fprintf(stderr, "vsync: %u of %" PRIu64 " frames left out, behind the game's pace; %.3f frames a second\n",
 			frames_left_out, program_frames(), (double)(program_frames() - 1) * (double)SDL_GetPerformanceFrequency()

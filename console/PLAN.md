@@ -997,6 +997,20 @@ merged here; this repository adds console/, the ports and their documents.
   69 and 71. The assets are 1.4.0's (the extraction's layout unchanged): the devices' games of 1.4.0 to 1.4.3 are
   taken.
 
+## Done (16-12-2026)
+
+- The sound's device at its own rate (issue 76: a Raspberry Pi 4 on Batocera with PipeWire, silent on a TV's
+  HDMI, sound on a PC monitor's). SDL_OpenAudioDeviceStream opens the device with the stream's format, and SDL 3
+  takes the higher of it and 48000 Hz: the device was opened at the mix's 55555 Hz, and PipeWire took the HDMI
+  to 88200 Hz, a rate a TV may not take (every other program sends 48000). main.c's open_audio opens the default
+  device at its own format (SDL_OpenAudioDevice with no spec) and binds the 55555 Hz stream to it, which SDL
+  converts; paused until the start's cushion is in, as before. outrunners.log says the device's rate, channels
+  and sample frames. SDL 2's layer (the Anbernic's, the R36S's) as before. Checked: on Windows the device at
+  48000 Hz (WASAPI, 480 sample frames) and the stream's queue steady at 2.4 frames while the title plays (a
+  temporary line); every Windows target, the Raspberry Pi's package (ports/raspberrypi/wsl.sh) and the
+  Anbernic's game (its SDL functions none newer than 2.0.12) with no warnings. Not tried: a Raspberry Pi, a TV,
+  the Switch's, Android's and macOS's builds.
+
 ## To do
 
 - 32:9 (issue 44): for one player it would need each stage's scenery drawn further out than the game places
