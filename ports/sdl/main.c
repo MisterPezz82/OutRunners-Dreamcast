@@ -966,6 +966,28 @@ static const prompt playstation_prompts[] = {
 static SDL_Surface *prompt_sheet;    /* input_prompts.bmp beside the executable, as ARGB */
 static uint32_t controls_picture[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];
 
+/* The ChevimanPorts splash after the SEGA presentation (console/splash.c), chevimanports.bmp beside the executable,
+   read with SDL (an APK's assets, the Switch's romfs) */
+static void load_splash(const char *base)
+{
+	char path[1024];
+	SDL_Surface *loaded, *pixels;
+
+	snprintf(path, sizeof(path), "%schevimanports.bmp", base);
+	loaded = SDL_LoadBMP(path);
+	if (!loaded)
+	{
+		SDL_Log("No %s: the splash is black", path);
+		return;
+	}
+	pixels = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_ARGB8888);
+	SDL_DestroySurface(loaded);
+	if (!pixels)
+		return;
+	console_set_splash((const uint32_t *)pixels->pixels, pixels->w, pixels->h, pixels->pitch / 4);
+	SDL_DestroySurface(pixels);
+}
+
 static void load_prompts(const char *base)
 {
 	char path[1024];
@@ -1102,6 +1124,11 @@ static void show_screens(void)
 
 		if (screen == 0 && prompt_sheet && console_controls_place(0, &ignored_x, &ignored_y))
 			pixels = with_controls(pixels);    /* (OPTIONS > CONTROLS: the keys' and buttons' pictures) */
+		if (screen == 0 && console_splash_shown())
+		{
+			console_draw_splash(controls_picture, width);    /* (the ChevimanPorts splash, over the black) */
+			pixels = controls_picture;
+		}
 #endif
 
 		place.x = stacked ? 0 : screen * cell;
@@ -2934,6 +2961,7 @@ int main(int argc, char **argv)
 		controls_open(controls_path);
 		console_ghost_folder(saves ? saves : "");
 		load_prompts(base ? base : "");    /* (the pictures come with the game, beside it) */
+		load_splash(base ? base : "");
 	}
 #endif
 #ifdef __ANDROID__

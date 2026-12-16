@@ -60,7 +60,7 @@ PACKED="$DIST/outrunners"
 rm -rf "$PACKED" "$DIST/$NAME.tar.gz"
 mkdir -p "$PACKED/licenses"
 cp "$BUILD/bin/OutRunners Arcade" "$BUILD/bin/OutRunners" "$BUILD/bin/font.bmp" "$BUILD/bin/input_prompts.bmp" \
-	"$BUILD/bin/outrunners.png" "$PACKED/"
+	"$BUILD/bin/chevimanports.bmp" "$BUILD/bin/outrunners.png" "$PACKED/"
 cp "$SOURCE/LICENSE" "$PACKED/LICENSE.txt"
 cp "$SOURCE/docs/package/README.txt" "$PACKED/README.txt"
 cp "$SOURCE/recomplauncher.json" "$PACKED/recomplauncher.json"

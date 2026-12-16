@@ -235,6 +235,16 @@ static void write_bmp(const char *path)
 
 	for (int screen = 0; screen < S32_SCREENS; screen++)
 		screens[screen] = s32_video_frame(screen, &widths[screen]);
+#ifdef ORUNNERS_CONSOLE
+	if (console_splash_shown())
+	{
+		/* the ChevimanPorts splash, as the window's port draws it over the left screen */
+		static uint32_t splash[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];
+
+		console_draw_splash(splash, widths[0]);
+		screens[0] = splash;
+	}
+#endif
 	width = widths[0] + widths[1];
 	row = (width * 3 + 3) & ~3;
 	size = 54 + (uint32_t)row * S32_VIDEO_HEIGHT;
@@ -765,6 +775,16 @@ int main(int argc, char **argv)
 		sound_chips_set_gains(fm, pcm);
 	}
 	console_attach();
+	{
+		/* the splash's picture beside the executable, else the repository's (a run from it) */
+		const char *slash = strrchr(argv[0], '/'), *backslash = strrchr(argv[0], '\\');
+		const char *last = slash > backslash ? slash : backslash;
+		char folder[1024];
+
+		snprintf(folder, sizeof(folder), "%.*s", last ? (int)(last - argv[0] + 1) : 0, argv[0]);
+		if (!console_load_splash(folder) && !console_load_splash("console/art/") && video_dump_count)
+			fprintf(stderr, "no chevimanports.bmp: the splash is black\n");
+	}
 #endif
 	program_reset();
 	program_frame_done = on_frame_done;

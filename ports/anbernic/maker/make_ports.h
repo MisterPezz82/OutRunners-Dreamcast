@@ -44,8 +44,8 @@
 typedef struct
 {
 	char rom[PORTS_PATH_SIZE];      /* the arcade ROM set: orunners.zip, or a folder of its files */
-	char build[PORTS_PATH_SIZE];    /* the game's Anbernic build: OutRunners.sh, outrunners/OutRunners and
-	                                   outrunners/input_prompts.bmp */
+	char build[PORTS_PATH_SIZE];    /* the game's Anbernic build: OutRunners.sh, outrunners/OutRunners,
+	                                   outrunners/input_prompts.bmp and outrunners/chevimanports.bmp */
 	char out[PORTS_PATH_SIZE];      /* the folder PORTS goes in, with its separator: the card's Roms, or any */
 } ports_inputs;
 

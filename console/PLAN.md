@@ -1010,6 +1010,27 @@ merged here; this repository adds console/, the ports and their documents.
   temporary line); every Windows target, the Raspberry Pi's package (ports/raspberrypi/wsl.sh) and the
   Anbernic's game (its SDL functions none newer than 2.0.12) with no warnings. Not tried: a Raspberry Pi, a TV,
   the Switch's, Android's and macOS's builds.
+- **The ChevimanPorts splash after the SEGA presentation** (Sebas, 16-12-2026: the one sunset-port and TMNT's port
+  show after their publisher's logo): sunset-port's picture (console/art/chevimanports.bmp, 288 by 192) at half its
+  size, each pixel the four under it averaged, in the middle of the left screen on black (WIDE's sides black too),
+  10 of the screen's frames fading in, 60 whole and 10 fading out once the SEGA has faded and the sound program is
+  back on its set 0 (presentation.c's splash_frame, console_presentation_frame still true: the game waits, its
+  screen black). The game's video does not draw it: the port draws it over the frame (console/splash.c's
+  console_draw_splash, as the CONTROLS page's pictures are), main.c's show_screens in the window and write_bmp in
+  the headless. START or OK cuts it short, and one pressed during the presentation leaves it out (the title comes
+  after either). It is a picture beside the executable: the window's port reads it with SDL as input_prompts.bmp
+  (load_splash: an APK's assets, the Switch's romfs, the .app's Resources on macOS and iOS) and hands it to the
+  console (console_set_splash); the headless reads it with sunset-port's read_bmp (console_load_splash: beside the
+  executable, else console/art). The Windows, Linux and macOS packages (build/bin, the .app), the Raspberry Pi's
+  (build.sh), the iOS app, the APKs (android.cmake's assets), the Switch's (the .nsp's pieces, which OutRunners
+  NSP puts in its RomFS beside the assets pack, and the .nro's romfs) and Anbernic's and the R36S's PORTS
+  (anbernic.cmake, make_ports.c) carry it; OutRunners Arcade reads nothing of it. Checked with the console's
+  headless: the SEGA has faded by frame 348, the splash is lit from 351 to 508 (whole from 370 to 490), black to
+  514, and the title fades in from 516; tests/console/menu.txt the same sound throughout and the same picture
+  from 1393 (ARCADE started), the state not (the title 160 frames later); the arcade's 16 scenarios identical;
+  every Windows target with no warnings of the port's (MAME's gew.cpp's six, as before), the Anbernic's game (its
+  SDL functions none newer than 2.0.12) and the Raspberry Pi's package built. Not tried: the devices, the
+  Switch's, Android's, iOS's and macOS's builds.
 
 ## To do
 

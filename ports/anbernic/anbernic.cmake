@@ -65,11 +65,14 @@ foreach(config IN ITEMS _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
 	set_target_properties(OutRunners PROPERTIES RUNTIME_OUTPUT_DIRECTORY${config} ${ORUNNERS_ANBERNIC_OUT}/outrunners)
 endforeach()
 
-# the launcher beside the folder; in it CONTROLS' button pictures (input_prompts.bmp). The assets pack is
+# the launcher beside the folder; in it CONTROLS' button pictures (input_prompts.bmp) and the ChevimanPorts splash after
+# the SEGA presentation (chevimanports.bmp, console/art). The assets pack is
 # OutRunners Anbernic's, made from the player's ROM set with the rest of PORTS
 add_custom_command(TARGET OutRunners POST_BUILD
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORUNNERS_HANDHELD_LAUNCHER} ${ORUNNERS_ANBERNIC_OUT}
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl/prompts/input_prompts.bmp
+		${ORUNNERS_ANBERNIC_OUT}/outrunners
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/console/art/chevimanports.bmp
 		${ORUNNERS_ANBERNIC_OUT}/outrunners
 	VERBATIM)
 

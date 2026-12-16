@@ -45,7 +45,7 @@ cmake -S . -B build/r36s -G Ninja -DCMAKE_TOOLCHAIN_FILE=ports/r36s/zig_aarch64.
 cmake --build build/r36s --target OutRunners
 ```
 
-It makes `build/bin/r36s/`: `OutRunners.sh` and `outrunners/OutRunners` (and `input_prompts.bmp`).
+It makes `build/bin/r36s/`: `OutRunners.sh` and `outrunners/OutRunners` (and `input_prompts.bmp`, `chevimanports.bmp`).
 OutRunners R36S is built with the computer's games (`build/bin/OutRunners R36S`): OutRunners Anbernic's
 sources (`ports/anbernic/maker`) with `ORUNNERS_R36S_MAKER`. Beside it, it finds this build in
 `build/bin/r36s` and writes `build/bin/ports`:

@@ -107,8 +107,10 @@ void console_ghost_start(void);
 void console_ghost_frame(void);
 
 /* The SEGA presentation (presentation.c) on the left seat's frame at power-on, with the actions pressed:
-   true while it lasts (the game mode's code waits), false once it is over */
+   true while it lasts (the game mode's code waits), false once it is over; the ChevimanPorts splash after it,
+   which the port draws (splash.c): its brightness, 0-256, while it is up, else -1 */
 bool console_presentation_frame(uint32_t pressed);
+int presentation_splash_brightness(void);
 
 
 /* & KNUCKLES' routes (routes.c): REVERSE started (from 'goal', the stage; 0: picked on the route map after

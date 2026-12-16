@@ -302,7 +302,7 @@ jobs:
           lipo -info "$app/OutRunners"
           otool -l "$app/OutRunners" | grep -A4 LC_BUILD_VERSION
           otool -l "$app/OutRunners" | grep -A2 LC_BUILD_VERSION | grep -Eq "platform (2|IOS)$" || { echo "OutRunners: not iOS's"; exit 1; }
-          for resource in font.bmp LaunchScreen.storyboardc Assets.car; do
+          for resource in font.bmp chevimanports.bmp LaunchScreen.storyboardc Assets.car; do
             [ -e "$app/$resource" ] || { echo "OutRunners: no $resource in the app"; exit 1; }
           done
           ls -la "$app"

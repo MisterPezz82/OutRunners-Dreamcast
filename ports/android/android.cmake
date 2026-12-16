@@ -125,6 +125,7 @@ function(orunners_apk apk stage commands depends)
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${stage}/assets
 		COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/ports/android/res ${stage}/res
 		COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/ports/sdl/font/font.bmp ${stage}/assets
+		COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/console/art/chevimanports.bmp ${stage}/assets
 		${commands}
 		COMMAND ${ORUNNERS_AAPT2} compile --dir ${stage}/res -o ${stage}/res.zip
 		COMMAND ${ORUNNERS_AAPT2} link -o ${stage}/linked.apk -I ${ORUNNERS_ANDROID_JAR}
@@ -136,7 +137,8 @@ function(orunners_apk apk stage commands depends)
 			${ORUNNERS_APK_LIB}/libmain.so ${ORUNNERS_APK_LIB}/libSDL3.so
 		COMMAND ${ORUNNERS_ZIPALIGN} -p -f 4 ${stage}/linked.apk ${apk}
 		DEPENDS ${CMAKE_SOURCE_DIR}/ports/android/AndroidManifest.xml ${ORUNNERS_ANDROID_RES}
-			${CMAKE_SOURCE_DIR}/ports/sdl/font/font.bmp ${ORUNNERS_APK_GAME_FILES} ${depends}
+			${CMAKE_SOURCE_DIR}/ports/sdl/font/font.bmp ${CMAKE_SOURCE_DIR}/console/art/chevimanports.bmp
+			${ORUNNERS_APK_GAME_FILES} ${depends}
 		COMMENT "The APK: ${apk}"
 		VERBATIM)
 endfunction()

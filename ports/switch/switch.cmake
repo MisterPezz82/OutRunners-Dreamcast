@@ -3,7 +3,7 @@
 #              .nsp (the NSO, main.npdm, the NACP and the icon) and, where the assets pack is, as OutRunners.nro
 # Version:     0.1.2
 # Created:     30-10-2026
-# Modified:    05-12-2026
+# Modified:    16-12-2026
 # Author:      Sebastian Toyos
 #
 # Included by CMakeLists.txt when the toolchain is the Switch's (aarch64-none-elf-cmake), as SegaSonic's port
@@ -79,30 +79,36 @@ else()
 	set(ORUNNERS_SWITCH_ICON ${NX_DEFAULT_ICON})
 endif()
 
-# the .nsp's pieces, which the computer's tool puts together with the player's assets and keys
+# the .nsp's pieces, which the computer's tool puts together with the player's assets and keys, and the picture the
+# game reads in its romfs with them (the ChevimanPorts splash after the SEGA presentation, console/art)
+set(ORUNNERS_SWITCH_SPLASH ${CMAKE_SOURCE_DIR}/console/art/chevimanports.bmp)
 add_custom_command(OUTPUT ${ORUNNERS_SWITCH_OUT}/main ${ORUNNERS_SWITCH_OUT}/main.npdm ${ORUNNERS_SWITCH_OUT}/control.nacp
-		${ORUNNERS_SWITCH_OUT}/icon.jpg
+		${ORUNNERS_SWITCH_OUT}/icon.jpg ${ORUNNERS_SWITCH_OUT}/chevimanports.bmp
 	COMMAND ${CMAKE_COMMAND} -E make_directory ${ORUNNERS_SWITCH_OUT}
 	COMMAND ${ORUNNERS_NACPTOOL} --create "OutRunners" "Sebastian Toyos" ${ORUNNERS_SWITCH_VERSION}
 		${ORUNNERS_SWITCH_OUT}/control.nacp --titleid=${ORUNNERS_SWITCH_TITLE_ID}
 	COMMAND ${ORUNNERS_ELF2NSO} $<TARGET_FILE:OutRunners> ${ORUNNERS_SWITCH_OUT}/main
 	COMMAND ${ORUNNERS_NPDMTOOL} ${CMAKE_SOURCE_DIR}/ports/switch/outrunners.json ${ORUNNERS_SWITCH_OUT}/main.npdm
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORUNNERS_SWITCH_ICON} ${ORUNNERS_SWITCH_OUT}/icon.jpg
-	DEPENDS OutRunners ${ORUNNERS_SWITCH_ICON} ${CMAKE_SOURCE_DIR}/ports/switch/outrunners.json
-	COMMENT "The .nsp's pieces: main (NSO), main.npdm, control.nacp, icon.jpg"
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORUNNERS_SWITCH_SPLASH} ${ORUNNERS_SWITCH_OUT}
+	DEPENDS OutRunners ${ORUNNERS_SWITCH_ICON} ${CMAKE_SOURCE_DIR}/ports/switch/outrunners.json ${ORUNNERS_SWITCH_SPLASH}
+	COMMENT "The .nsp's pieces: main (NSO), main.npdm, control.nacp, icon.jpg, chevimanports.bmp"
 	VERBATIM)
-set(ORUNNERS_SWITCH_OUTPUTS ${ORUNNERS_SWITCH_OUT}/main ${ORUNNERS_SWITCH_OUT}/main.npdm)
+set(ORUNNERS_SWITCH_OUTPUTS ${ORUNNERS_SWITCH_OUT}/main ${ORUNNERS_SWITCH_OUT}/main.npdm
+	${ORUNNERS_SWITCH_OUT}/chevimanports.bmp)
 
-# the .nro with the player's assets in its romfs, where this build has them
+# the .nro with the player's assets in its romfs, where this build has them, and the splash's picture
 set(ORUNNERS_SWITCH_PACK ${ORUNNERS_BIN_DIR}/outrunners.assets)
 if(EXISTS ${ORUNNERS_SWITCH_PACK})
 	set(ORUNNERS_SWITCH_ROMFS ${CMAKE_BINARY_DIR}/switch_romfs)
 	add_custom_command(OUTPUT ${ORUNNERS_SWITCH_OUT}/OutRunners.nro
 		COMMAND ${CMAKE_COMMAND} -E make_directory ${ORUNNERS_SWITCH_ROMFS}
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORUNNERS_SWITCH_PACK} ${ORUNNERS_SWITCH_ROMFS}
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ORUNNERS_SWITCH_SPLASH} ${ORUNNERS_SWITCH_ROMFS}
 		COMMAND ${ORUNNERS_ELF2NRO} $<TARGET_FILE:OutRunners> ${ORUNNERS_SWITCH_OUT}/OutRunners.nro
 			--icon=${ORUNNERS_SWITCH_ICON} --nacp=${ORUNNERS_SWITCH_OUT}/control.nacp --romfsdir=${ORUNNERS_SWITCH_ROMFS}
 		DEPENDS OutRunners ${ORUNNERS_SWITCH_PACK} ${ORUNNERS_SWITCH_OUT}/control.nacp ${ORUNNERS_SWITCH_ICON}
+			${ORUNNERS_SWITCH_SPLASH}
 		COMMENT "OutRunners.nro with the assets pack in its romfs (the player's own: never shared)"
 		VERBATIM)
 	list(APPEND ORUNNERS_SWITCH_OUTPUTS ${ORUNNERS_SWITCH_OUT}/OutRunners.nro)

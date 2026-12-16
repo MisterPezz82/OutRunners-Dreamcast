@@ -17,6 +17,18 @@
    program reaches through call_code (call_code_elsewhere) */
 void console_attach(void);
 
+/* The ChevimanPorts splash after the SEGA presentation (splash.c): the port hands the picture over before the game
+   starts, chevimanports.bmp beside the executable, as 0x00RRGGBB (or ARGB: its alpha is not read) its top row first,
+   'pitch' pixels a row; console_load_splash reads it from 'folder' itself (with its separator). False when it is
+   not there or will not do (the splash is then black for its frames) */
+bool console_set_splash(const uint32_t *pixels, int width, int height, int pitch);
+bool console_load_splash(const char *folder);
+
+/* True while the splash is up: the port draws it over the left screen's frame (console_draw_splash: 'frame'
+   S32_VIDEO_MAX_WIDTH pixels a row, 'width' of them its own) in place of what the board drew, which is black then */
+bool console_splash_shown(void);
+void console_draw_splash(uint32_t *frame, int width);
+
 /* True while the right seat's screen is shown beside the left one's (2 PLAYERS); the port shows the left
    screen alone otherwise */
 bool console_both_screens(void);

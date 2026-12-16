@@ -59,8 +59,10 @@ set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(SDL3)
 
 # the app's resources, which Xcode copies into the bundle (compiling the launch screen and the asset catalog): the
-# letters of the touch controls and the menus, the launch screen, the icon
-set(ORUNNERS_IOS_RESOURCES ports/sdl/font/font.bmp ports/ios/LaunchScreen.storyboard ports/ios/Assets.xcassets)
+# letters of the touch controls and the menus, the ChevimanPorts splash after the SEGA presentation, the launch screen,
+# the icon
+set(ORUNNERS_IOS_RESOURCES ports/sdl/font/font.bmp console/art/chevimanports.bmp ports/ios/LaunchScreen.storyboard
+	ports/ios/Assets.xcassets)
 set_source_files_properties(${ORUNNERS_IOS_RESOURCES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 
 set(ORUNNERS_IOS_OUTPUTS "")
