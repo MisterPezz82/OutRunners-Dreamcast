@@ -1197,6 +1197,8 @@ merged here; this repository adds console/, the ports and their documents.
   new CRT within 1 of 255 of 2.0.1's in every pixel (97% the same) with OpenGL, within 2 with OpenGL ES, within 1
   of SDL's own drawing of the texture over the picture (2.0.1's: 2); SMOOTH the same in every pixel. Not tried: a
   Raspberry Pi 4.
+- 2.0.2: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.2.md: issue 81's
+  Switch and CRT; the assets are 2.0.0's.
 
 ## To do
 

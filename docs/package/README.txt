@@ -54,7 +54,7 @@ The devices
 -----------
 The Nintendo Switch, Android, Anbernic's H700 handhelds and the R36S on ArkOS have packages of their own on
 the same release page: outrunners-VERSION-switch.zip, outrunners-VERSION-android.zip,
-outrunners-VERSION-anbernic.zip and outrunners-VERSION-r36s.zip (VERSION is the release's, v2.0.1 say). Each has the device's game without assets and the tool, for
+outrunners-VERSION-anbernic.zip and outrunners-VERSION-r36s.zip (VERSION is the release's, v2.0.2 say). Each has the device's game without assets and the tool, for
 Windows, macOS and Linux, that makes yours on your computer with your ROM set.
 
 Licenses
