@@ -1129,6 +1129,15 @@ merged here; this repository adds console/, the ports and their documents.
 - 2.0.0: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.0.md. The assets'
   pack is version 2: computers and iOS make it again from the ROM set; the devices' packs of 1.x's tools are refused
   ("of another version of the game"). NETWORK is arcade-lan's protocol 3: 1.x's devices are not heard.
+- **The devices' makers make the pack again** (for 2.0.1): 2.0.0's OutRunners APK, NSP, Anbernic and R36S all
+  stopped with "...assets.folder/data/names.txt cannot be read". ports/switch/nsp/rom_pack.c took the assets out
+  into a folder and loaded it, as 1.x's first run wrote one; 2.0's game_assets_extract writes the pack itself, so
+  the "folder" was the pack. rom_pack_make is now game_assets_extract, the first run's, and a tool may take another
+  ROM set (game_rom_set_load reads it again each time). Found making an APK for a phone: nobody ran a maker for
+  2.0.0. Checked: 2.0.0's released OutRunners APK fails so on orunners.zip; with the fix the four makers make their
+  package from it (the NSP with Eden's keys and 2.0.0's Switch program); their packs and orunners_assets_check
+  --extract's the same, byte for byte (version 2); the console's headless runs 600 frames on the APK's pack, the
+  same picture as on the first run's. The computers' first run and iOS's (ios_assets) never went through it.
 
 ## To do
 

@@ -120,9 +120,8 @@ It shows nothing of the keys.
 As SegaSonic NSP makes SegaSonic's (its `crypto.c`, `formats.c`, `make_nsp.c`, `window.c` and
 `folder_dialog.c`, with OutRunners' names):
 
-1. It takes the assets out of the ROM set with the computer's first run (`runtime/src/extract.c`) into a
-   folder beside the `.nsp`, loads them as the game does and writes the pack (`rom_pack.c`): the same
-   `outrunners.assets` the computer's OutRunners writes. The folder goes once the pack is made.
+1. It takes the assets out of the ROM set with the computer's first run (`runtime/src/extract.c`), as the
+   pack (`rom_pack.c`): the same `outrunners.assets` the computer's OutRunners writes, byte for byte.
 2. **The program NCA**: its ExeFS (`main`, `main.npdm`) and its RomFS, with `outrunners.assets`. The game
    reads the pack from `romfs:/`.
 3. **The control NCA**: `control.nacp` and the icon, a copy for each of the 16 languages.
