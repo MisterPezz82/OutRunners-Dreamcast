@@ -1,9 +1,9 @@
 /**
  *    Name:        gl_functions.h
  *    Description: the few names, numbers and functions of OpenGL and OpenGL ES the window port's shaders use
- *    Version:     0.1.0
+ *    Version:     0.1.1
  *    Created:     19-12-2026
- *    Modified:    19-12-2026
+ *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -74,6 +74,7 @@ typedef char GLchar;
 #define GL_VERTEX_ATTRIB_ARRAY_NORMALIZED 0x886A
 #define GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING 0x889F
 #define GL_VERTEX_ATTRIB_ARRAY_POINTER   0x8645
+#define GL_MAX_VERTEX_ATTRIBS            0x8869
 #define GL_FRAGMENT_SHADER               0x8B30
 #define GL_VERTEX_SHADER                 0x8B31
 #define GL_COMPILE_STATUS                0x8B81

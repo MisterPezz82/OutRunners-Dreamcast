@@ -1,9 +1,9 @@
 /**
  *    Name:        gl_present.c
  *    Description: the picture in the window through the GPU's own shader (gl_present.h)
- *    Version:     0.1.0
+ *    Version:     0.1.1
  *    Created:     19-12-2026
- *    Modified:    19-12-2026
+ *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -171,6 +171,7 @@ typedef struct gl_state
 	GLboolean scissor, blend;
 	GLint enabled, size, type, normalized, stride, attribute_buffer;
 	void *pointer;
+	uint32_t others;    /* (the other vertex attributes' arrays that were on, 1 to 31: one bit each) */
 } gl_state;
 
 static void keep_state(gl_state *state, GLuint texture)
@@ -190,6 +191,28 @@ static void keep_state(gl_state *state, GLuint texture)
 	glGetVertexAttribiv(ATTRIBUTE_CORNER, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &state->stride);
 	glGetVertexAttribiv(ATTRIBUTE_CORNER, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &state->attribute_buffer);
 	glGetVertexAttribPointerv(ATTRIBUTE_CORNER, GL_VERTEX_ATTRIB_ARRAY_POINTER, &state->pointer);
+	/* The renderer's own vertex attributes' arrays go off while this draws (SDL's for OpenGL ES leaves its colour's
+	   and its texture's corner's on, in its buffer of a few vertices): this draws only from ATTRIBUTE_CORNER, and a
+	   GPU's driver reads every array that is on for every vertex drawn, past that buffer's end with the sprites'
+	   thousands (NVIDIA's for OpenGL ES read it on the processor, and the game ended when the memory after it was
+	   not there). They are put back as they were. */
+	state->others = 0;
+	{
+		GLint most = 0;
+
+		glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &most);
+		for (GLint index = 1; index < most && index < 32; index++)
+		{
+			GLint on = 0;
+
+			glGetVertexAttribiv((GLuint)index, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &on);
+			if (on)
+			{
+				state->others |= (uint32_t)1 << index;
+				glDisableVertexAttribArray((GLuint)index);
+			}
+		}
+	}
 	glBindTexture(GL_TEXTURE_2D, texture);
 	glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &state->min_filter);
 	glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &state->mag_filter);
@@ -206,6 +229,9 @@ static void put_state_back(const gl_state *state)
 		state->stride, state->pointer);
 	if (!state->enabled)
 		glDisableVertexAttribArray(ATTRIBUTE_CORNER);
+	for (GLuint index = 1; index < 32; index++)
+		if (state->others & (uint32_t)1 << index)
+			glEnableVertexAttribArray(index);
 	glBindBuffer(GL_ARRAY_BUFFER, (GLuint)state->buffer);
 	if (state->scissor)
 		glEnable(GL_SCISSOR_TEST);

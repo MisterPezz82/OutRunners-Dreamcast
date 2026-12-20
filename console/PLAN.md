@@ -1150,13 +1150,23 @@ merged here; this repository adds console/, the ports and their documents.
   with OpenGL ES 3.2 (SDL_RENDER_DRIVER=opengles2); --gpu-check 3,841 frames, none differ, on both; the same run with
   --fast and no hashes 6.87 s before, 5.15 to 5.4 s after (the CPU's 6.8). Built with no warnings: Windows, Android,
   the R36S, the Anbernic, the Switch, the Raspberry Pi. Not tried: a Raspberry Pi 4.
-  Found then, from 2.0.0: forced to OpenGL ES on Windows (SDL_RENDER_DRIVER=opengles2) the game sometimes ends at
-  once with an access violation, about a second in (1 run of 12 to 24 that open CONTROLS, 2.0.0's build as well;
-  none of 24 that do not open it, nor of 24 with --cpu-mixer; none with OpenGL, with --frame-hashes or with
-  AddressSanitizer, which slow it: a race, with the driver or between threads). Not found yet: no debugger here,
-  and Windows kept no record of it. Not known on the devices, which draw with OpenGL ES.
+- **SDL's vertex attributes off while the GPU draws** (for 2.0.1; from 2.0.0, found while checking issue 78):
+  forced to OpenGL ES on Windows (SDL_RENDER_DRIVER=opengles2) the game sometimes ended at once, a second or two
+  in, with an access violation (1 run of 5 to 24 that open CONTROLS, 2.0.0's build as well; none with OpenGL,
+  with --frame-hashes or with AddressSanitizer). A crash tracer linked into a build of its own (DbgHelp's stack
+  walk from the unhandled exception filter; never in the repository) caught it: nvoglv64.dll reading past a
+  page, from glDrawArrays in draw_sprite_ops. SDL's renderer for OpenGL ES leaves its attributes 1 and 2 (its
+  colour and its texture's corner) on, in its stream buffer of the last drawing's few vertices, and keep_state
+  kept only ATTRIBUTE_CORNER (0): every other array on was read for each of the sprites' thousands of vertices,
+  past that buffer (NVIDIA's driver reads it on the processor; another GPU may read anything, or stop). Now
+  keep_state (gl_mixer.c and gl_present.c) turns every other attribute's array off, 1 to GL_MAX_VERTEX_ATTRIBS,
+  and put_state_back turns those that were on back on. Checked on Windows (NVIDIA): 150 runs on OpenGL ES that
+  open CONTROLS, none ended (the traced build had ended on its fifth); the 4,001 frames the CPU's, with OpenGL
+  and with OpenGL ES, --gpu-check none differ on both; the run as quick as before (5.7 to 6.4 s, 6.0 to 6.3
+  before). Not tried: a device (all of them draw with OpenGL ES); whether issue 78's freeze on the Raspberry Pi 4
+  came from this as well.
 - 2.0.1: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.1.md: the
-  devices' makers and issue 78; the assets are 2.0.0's.
+  devices' makers, issue 78 and SDL's vertex attributes; the assets are 2.0.0's.
 
 ## To do
 
