@@ -3,15 +3,16 @@ Name:        check_nsp.py
 Description: reads an .nsp the way the console does and checks every hash in it: the NCAs' headers
              deciphered with the console's keys, each section's hash table or IVFC levels, the content meta's
              hashes and sizes; and takes its files out to compare them with the ones they were made from
-Version:     0.1.0
+Version:     0.1.1
 Created:     30-10-2026
-Modified:    30-10-2026
+Modified:    20-12-2026
 Author:      Sebastian Toyos
 
 Usage: python tools/check_nsp.py NSP KEYS [--pieces FOLDER] [--assets FILE]
   NSP       the .nsp (OutRunners NSP's)
   KEYS      the console's keys (prod.keys: header_key, key_area_key_application_00); nothing of them is shown
-  --pieces  the game's Switch build the .nsp was made from (main, main.npdm, control.nacp, icon.jpg)
+  --pieces  the game's Switch build the .nsp was made from (main, main.npdm, control.nacp, icon.jpg,
+            chevimanports.bmp)
   --assets  an assets pack made from the same ROM set (build/bin/outrunners.assets)
 
 A check of OutRunners NSP (ports/switch/nsp) by another implementation: AES from the cryptography package,
@@ -24,6 +25,10 @@ import sys
 from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+# The pictures OutRunners NSP puts beside the assets in the RomFS when the build has them (make_nsp.c's picture_names:
+# the ChevimanPorts splash)
+PICTURES = {"chevimanports.bmp"}
 
 CONTENT_TYPES = {0: "program", 1: "meta", 2: "control"}
 
@@ -200,7 +205,8 @@ def main():
         # what they hold
         exefs, assets = found["program"][3][0][1], found["program"][3][1][1]
         control = found["control"][3][0][1]
-        expect(set(exefs) == {"main", "main.npdm"} and set(assets) == {"outrunners.assets"}, "the program's files")
+        expect(set(exefs) == {"main", "main.npdm"} and "outrunners.assets" in assets
+               and set(assets) <= {"outrunners.assets"} | PICTURES, "the program's files")
         expect("control.nacp" in control and "icon_AmericanEnglish.dat" in control, "the control data's files")
         nacp = control["control.nacp"]
         expect(nacp[0x3025] == 0 and nacp[0x30F1] == 0, "control.nacp: a user to pick at start, or its logo")
@@ -210,6 +216,12 @@ def main():
             expect(exefs["main.npdm"] == (pieces / "main.npdm").read_bytes(), "main.npdm is not the Switch build's")
             expect(all(control[name] == (pieces / "icon.jpg").read_bytes() for name in control if name.startswith("icon_")),
                    "an icon is not the Switch build's")
+            for picture in sorted(PICTURES):
+                expect((picture in assets) == (pieces / picture).is_file(),
+                       f"{picture}: in the " + ("RomFS and not in the Switch build" if picture in assets
+                                                 else "Switch build and not in the RomFS"))
+                expect(picture not in assets or assets[picture] == (pieces / picture).read_bytes(),
+                       f"{picture} is not the Switch build's")
             print("program and control data: the Switch build's files")
         if "--assets" in options:
             expect(assets["outrunners.assets"] == options["--assets"].read_bytes(),
