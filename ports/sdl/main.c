@@ -2,7 +2,7 @@
  *    Name:        main.c
  *    Description: the game in a window: SDL2 shows its screens, plays its sound, reads the controls and
  *                 keeps the pace, around the same game and board the headless runs check
- *    Version:     0.1.8
+ *    Version:     0.1.9
  *    Created:     21-10-2026
  *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
@@ -879,8 +879,12 @@ static void present(SDL_Rect source)
 		/* SMOOTH and CRT through the GPU's shader, each pixel at once (gl_present.c) */
 		shader_drawn = true;
 		for (int picture = 0; picture < pictures; picture++)
+		{
+			if (kind == 3)
+				make_crt_overlay(shown[picture].w, shown[picture].h, from[picture].h);    /* (once for a size) */
 			shader_drawn = gl_present_draw(renderer, texture, &from[picture], &shown[picture], picture == 1,
-				kind == 3 ? GL_PRESENT_CRT : GL_PRESENT_SMOOTH) && shader_drawn;
+				kind == 3 ? GL_PRESENT_CRT : GL_PRESENT_SMOOTH, crt_overlay) && shader_drawn;
+		}
 	}
 #endif
 	if (shader_drawn)
@@ -3540,6 +3544,11 @@ int main(int argc, char **argv)
 			SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none",
 			SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
 	}
+#endif
+#ifdef __SWITCH__
+	/* The Switch's frames mixed by the CPU, as up to 1.4.5: its GPU, through devkitPro's Mesa, took 2.0.1's shaders
+	   at 99% and the game well under 60 frames a second (issue 81) */
+	cpu_mixer = true;
 #endif
 	gpu_mixer = !cpu_mixer && gl_mixer_open(renderer);
 	gpu_layers = gpu_mixer && !cpu_layers && gl_mixer_draws_layers();

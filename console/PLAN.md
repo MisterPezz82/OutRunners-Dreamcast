@@ -1179,6 +1179,24 @@ merged here; this repository adds console/, the ports and their documents.
   1.3.2.
 - 2.0.1: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.1.md: the
   devices' makers, issue 78, SDL's vertex attributes and issue 43; the assets are 2.0.0's.
+- **The Switch's frames mixed by the CPU** (issue 81, for 2.0.2): on 2.0.1 two players' Switches ran the game
+  "visually closer to a rough ~15-30 FPS", "gpu pegged at 99%", where 1.4.4 and 1.4.5 (the CPU's video) were
+  smooth. Measured on Windows (RTX 3090, a race of arcade_niagara at 16:9 as the Switch's, glFinish around each
+  pass in a throwaway build): the GPU's layers 0.26 ms a frame, sprites 0.18, mixing 0.13, the picture to the
+  window 0.06; a Switch's GPU some 50 to 100 times slower takes 28 to 56 ms of a frame's 16.7. Not found why a
+  Raspberry Pi 4, a smaller GPU, keeps up (issue 78's player plays on it): devkitPro's Mesa for the Switch, maybe.
+  main.c sets cpu_mixer on the Switch, as --cpu-mixer does; SMOOTH stays on its GPU (gl_present.c). Checked on Eden
+  (the .nro, 150 s of the attract): 60 frames a second, a frame 6 to 10 ms of work (its video 2.9 to 4.6), as a 1.x
+  build there (5 to 8, its video 2.8 to 3.6); the log says no GPU mixing. Not tried: a Switch.
+- **CRT's look from its texture** (from issue 81's thread, for 2.0.2: "CRT Video mode is now pretty laggy on a PI4"):
+  2.0's presentation shader worked the look out for every pixel of the window, a sine among it; 1.4.5's was a
+  texture made once (make_crt_overlay) and drawn over the picture. gl_present.c's shader now reads that texture, on
+  the second texture unit, nearest, at the pixel's place in the picture (turned with it), red and blue swapped as
+  the picture's on OpenGL ES; gl_present_draw takes it, and draws nothing for CRT without it (the window port's
+  own way then). Checked on Windows, a race frame of arcade_niagara at 960 x 672 read back from the window: the
+  new CRT within 1 of 255 of 2.0.1's in every pixel (97% the same) with OpenGL, within 2 with OpenGL ES, within 1
+  of SDL's own drawing of the texture over the picture (2.0.1's: 2); SMOOTH the same in every pixel. Not tried: a
+  Raspberry Pi 4.
 
 ## To do
 

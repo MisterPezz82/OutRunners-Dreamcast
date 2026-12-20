@@ -1,7 +1,7 @@
 /**
  *    Name:        gl_present.c
  *    Description: the picture in the window through the GPU's own shader (gl_present.h)
- *    Version:     0.1.1
+ *    Version:     0.2.0
  *    Created:     19-12-2026
  *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
@@ -10,9 +10,10 @@
  *    One shader for GLSL 1.00 (OpenGL ES 2 and later) and 1.10 (OpenGL 2 and later), drawn over the window's
  *    rectangle the picture takes. SMOOTH is the window port's sharp bilinear (the picture at a whole number of
  *    times, nearest, then bilinear to its size), worked out for each pixel instead of through a picture of that
- *    size; CRT is SMOOTH times the look make_crt_overlay (main.c) gives a texture: each game row a scanline,
- *    bright in its middle and dark at its edges, the window's columns red, green and blue phosphors in turn, and
- *    the corners a little darker.
+ *    size; CRT is SMOOTH times the texture of its look make_crt_overlay (main.c) makes once for the picture's
+ *    size: each game row a scanline, bright in its middle and dark at its edges, the window's columns red, green
+ *    and blue phosphors in turn, and the corners a little darker. (Worked out for each pixel, with its sine, the
+ *    look was too much for a Raspberry Pi 4's GPU: issue 81.)
  *
  *    GL's functions come from SDL_GL_GetProcAddress (gl_functions.h).
  */
@@ -46,6 +47,8 @@ static const char fragment_source[] =
 	"#endif\n"
 	"#endif\n"
 	"uniform sampler2D picture;\n"
+	"uniform sampler2D look;\n"
+	"uniform vec2 look_texels;\n"
 	"uniform vec4 shown;\n"
 	"uniform vec4 part;\n"
 	"uniform vec2 texels;\n"
@@ -69,14 +72,8 @@ static const char fragment_source[] =
 	"		colour = colour.bgr;\n"
 	"	if (crt > 0.5)\n"
 	"	{\n"
-	"		float row = place.y * part.w;\n"
-	"		float scan = 1.0 - 0.45 * (1.0 - sin(3.14159265 * fract(row)));\n"
-	"		vec2 edge = 2.0 * place - 1.0;\n"
-	"		float light = scan * (1.0 - 0.18 * (edge.x * edge.x * edge.y * edge.y));\n"
-	"		float column = floor(place.x * shown.z);\n"
-	"		float phosphor = column - 3.0 * floor(column / 3.0);\n"
-	"		vec3 mask = vec3(phosphor < 0.5 ? 1.0 : 0.8, abs(phosphor - 1.0) < 0.5 ? 1.0 : 0.8, phosphor > 1.5 ? 1.0 : 0.8);\n"
-	"		colour *= floor(255.0 * light * mask) / 255.0;\n"
+	"		vec3 light = texture2D(look, place * shown.zw / look_texels).rgb;\n"
+	"		colour *= swap_red_blue > 0.5 ? light.bgr : light;\n"
 	"	}\n"
 	"	gl_FragColor = vec4(colour, 1.0);\n"
 	"}\n";
@@ -87,7 +84,7 @@ static struct
 	bool ready;
 	bool swap_red_blue;    /* (SDL's GLES 2 keeps an ARGB texture's bytes as RGBA, its own shader swapping them) */
 	GLuint program;
-	GLint shown, part, texels, times, turned, crt, swap, picture;
+	GLint shown, part, texels, times, turned, crt, swap, picture, look, look_texels;
 } gl;
 
 static GLuint compile(GLenum kind, const char *version, const char *source)
@@ -158,6 +155,8 @@ bool gl_present_open(SDL_Renderer *renderer)
 	gl.crt = glGetUniformLocation(gl.program, "crt");
 	gl.swap = glGetUniformLocation(gl.program, "swap_red_blue");
 	gl.picture = glGetUniformLocation(gl.program, "picture");
+	gl.look = glGetUniformLocation(gl.program, "look");
+	gl.look_texels = glGetUniformLocation(gl.program, "look_texels");
 	gl.swap_red_blue = es;
 	gl.ready = true;
 	fprintf(stderr, "gl: the picture through the GPU's shader (%s)\n", name);
@@ -172,9 +171,11 @@ typedef struct gl_state
 	GLint enabled, size, type, normalized, stride, attribute_buffer;
 	void *pointer;
 	uint32_t others;    /* (the other vertex attributes' arrays that were on, 1 to 31: one bit each) */
+	GLuint look;        /* CRT's look on the second texture unit, 0 for none, and that unit's texture */
+	GLint look_unit_texture, look_min_filter, look_mag_filter;
 } gl_state;
 
-static void keep_state(gl_state *state, GLuint texture)
+static void keep_state(gl_state *state, GLuint texture, GLuint look)
 {
 	glGetIntegerv(GL_CURRENT_PROGRAM, &state->program);
 	glGetIntegerv(GL_ACTIVE_TEXTURE, &state->active);
@@ -213,6 +214,16 @@ static void keep_state(gl_state *state, GLuint texture)
 			}
 		}
 	}
+	state->look = look;
+	if (look)
+	{
+		glActiveTexture(GL_TEXTURE1);
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &state->look_unit_texture);
+		glBindTexture(GL_TEXTURE_2D, look);
+		glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &state->look_min_filter);
+		glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &state->look_mag_filter);
+		glActiveTexture(GL_TEXTURE0);
+	}
 	glBindTexture(GL_TEXTURE_2D, texture);
 	glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &state->min_filter);
 	glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &state->mag_filter);
@@ -220,6 +231,14 @@ static void keep_state(gl_state *state, GLuint texture)
 
 static void put_state_back(const gl_state *state)
 {
+	if (state->look)
+	{
+		glActiveTexture(GL_TEXTURE1);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, state->look_min_filter);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, state->look_mag_filter);
+		glBindTexture(GL_TEXTURE_2D, (GLuint)state->look_unit_texture);
+		glActiveTexture(GL_TEXTURE0);
+	}
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, state->min_filter);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, state->mag_filter);
 	glBindTexture(GL_TEXTURE_2D, (GLuint)state->texture);
@@ -262,12 +281,12 @@ static GLuint texture_number(SDL_Texture *texture, float *texels_x, float *texel
 }
 
 bool gl_present_draw(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *from, const SDL_Rect *to,
-	bool turned, gl_present_look look)
+	bool turned, gl_present_look look, SDL_Texture *crt_look)
 {
 	static const GLfloat corners[] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
 	int out_width = 0, out_height = 0;
-	float texels_x = 0.0f, texels_y = 0.0f;
-	GLuint number;
+	float texels_x = 0.0f, texels_y = 0.0f, look_texels_x = 1.0f, look_texels_y = 1.0f;
+	GLuint number, look_number = 0;
 	gl_state state;
 	int bottom;
 
@@ -279,12 +298,32 @@ bool gl_present_draw(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rec
 	number = texture_number(texture, &texels_x, &texels_y);
 	if (!number)
 		return false;
-	keep_state(&state, number);
+	if (look == GL_PRESENT_CRT)
+	{
+		float width = 0.0f, height = 0.0f;
+
+		if (!crt_look || !SDL_GetTextureSize(crt_look, &width, &height) || (int)width != to->w
+			|| (int)height != to->h)
+			return false;
+		look_number = texture_number(crt_look, &look_texels_x, &look_texels_y);
+		if (!look_number)
+			return false;
+	}
+	keep_state(&state, number, look_number);
 	bottom = out_height - (to->y + to->h);
 	glUseProgram(gl.program);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glUniform1i(gl.picture, 0);
+	glUniform1i(gl.look, 1);
+	glUniform2f(gl.look_texels, look_texels_x, look_texels_y);
+	if (look_number)
+	{
+		glActiveTexture(GL_TEXTURE1);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glActiveTexture(GL_TEXTURE0);
+	}
 	glUniform4f(gl.shown, (GLfloat)to->x, (GLfloat)bottom, (GLfloat)to->w, (GLfloat)to->h);
 	glUniform4f(gl.part, (GLfloat)from->x, (GLfloat)from->y, (GLfloat)from->w, (GLfloat)from->h);
 	glUniform2f(gl.texels, texels_x, texels_y);

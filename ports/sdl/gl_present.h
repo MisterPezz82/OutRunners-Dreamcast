@@ -2,9 +2,9 @@
  *    Name:        gl_present.h
  *    Description: the picture in the window through the GPU's own shader: SMOOTH's sharp bilinear and CRT's
  *                 scanlines, phosphors and vignette (OPTIONS > VIDEO's PIXELS), on SDL's OpenGL renderers
- *    Version:     0.1.0
+ *    Version:     0.2.0
  *    Created:     19-12-2026
- *    Modified:    19-12-2026
+ *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -32,8 +32,10 @@ typedef enum gl_present_look
 bool gl_present_open(SDL_Renderer *renderer);
 
 /* The part 'from' of 'texture' (its texels) shown at 'to' (the renderer's output pixels), half round when
-   'turned'. The renderer's commands so far are drawn first. False: nothing drawn (no GL) */
+   'turned'; CRT's 'crt_look' the texture of its look at 'to''s size, each pixel's light (make_crt_overlay), not
+   read for SMOOTH. The renderer's commands so far are drawn first. False: nothing drawn (no GL, or CRT without
+   its look) */
 bool gl_present_draw(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *from, const SDL_Rect *to,
-	bool turned, gl_present_look look);
+	bool turned, gl_present_look look, SDL_Texture *crt_look);
 
 #endif
