@@ -1126,6 +1126,9 @@ merged here; this repository adds console/, the ports and their documents.
   16206 of 16206; every Windows target and the Anbernic's with no warnings of the game's (MAME's gew.cpp, in
   pcmcheck, has three). The sound's check (tools/check_sound.py, which needs build/sound_timed) not run: the two
   commits touch no sound.
+- 2.0.0: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.0.md. The assets'
+  pack is version 2: computers and iOS make it again from the ROM set; the devices' packs of 1.x's tools are refused
+  ("of another version of the game"). NETWORK is arcade-lan's protocol 3: 1.x's devices are not heard.
 
 ## To do
 
