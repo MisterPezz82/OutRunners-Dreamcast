@@ -1,9 +1,9 @@
 /**
  *    Name:        gl_mixer.c
  *    Description: a screen's frame mixed on the GPU (gl_mixer.h)
- *    Version:     0.1.2
+ *    Version:     0.1.3
  *    Created:     19-12-2026
- *    Modified:    19-12-2026
+ *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -27,6 +27,11 @@
  *    what is under it, writes a third plane instead (the mixing clears the bit where it is set); the marks go
  *    with the pixels. The sprite ROM's words go up once; the sprites each frame (128 bytes each).
  *
+ *    A picture over a frame (OPTIONS > CONTROLS's keys and buttons, which the CPU draws) goes over it here too,
+ *    by a fourth shader, after the mixing: its pixels that are not transparent in the frame's, as the CPU puts
+ *    them over the video's frame. Nothing is read back for it (issue 78: read back each frame, CONTROLS crawled
+ *    on a Raspberry Pi 4), and the picture goes up only when it changes.
+ *
  *    Its textures, all arrays of 2D on units 1 to 14 (SDL's renderer draws with unit 0):
  *      layers     R16UI, a frame's size: 0-5 the text to the bitmap, 7 the backdrop, 8 the faded tilemap's look
  *                 before, 9 to 12 the sprite buffers, two a screen (6, the sprites', unused: each screen has its
@@ -45,6 +50,7 @@
  *      sprite_rom R32UI, 2048 x 2048: the sprite ROM's words (four banks of 1M words a slice)
  *      sprite_ram R32UI, 256 x 128: the copies of sprite RAM's words lists took their graphics from
  *      sprites    RGBA32UI, 256 x as many rows as needed: the sprites written down, 32 a row of 8 texels each
+ *      overlay    R32UI, a frame's size: the picture over the frame, its pixels 0xAARRGGBB (alpha 0: transparent)
  */
 #include "gl_mixer.h"
 #include "gl_functions.h"
@@ -63,10 +69,10 @@ enum { SLICE_FADE = 8, SLICE_SPRITES = 9, SPRITE_BUFFERS = 2 * SCREENS, LAYER_SL
 	ROW_SLICES = SLICE_FADE + 1 };
 enum { PALETTE_FADE = 2, PALETTE_EXTRA = 3, PALETTE_SLICES = 5 };
 enum { UNIT_LAYERS = 1, UNIT_MARKS, UNIT_EMPTY, UNIT_PALETTES, UNIT_EXTRA_SET, UNIT_ORDERS, UNIT_VIDEO_RAM, UNIT_TILES,
-	UNIT_RECORDS, UNIT_RUNS, UNIT_SHADOWS, UNIT_SPRITE_ROM, UNIT_SPRITE_RAM, UNIT_SPRITES };
+	UNIT_RECORDS, UNIT_RUNS, UNIT_SHADOWS, UNIT_SPRITE_ROM, UNIT_SPRITE_RAM, UNIT_SPRITES, UNIT_OVERLAY };
 enum { TEXTURE_LAYERS, TEXTURE_MARKS, TEXTURE_EMPTY, TEXTURE_PALETTES, TEXTURE_EXTRA_SET, TEXTURE_ORDERS,
 	TEXTURE_VIDEO_RAM, TEXTURE_TILES, TEXTURE_RECORDS, TEXTURE_RUNS, TEXTURE_SHADOWS, TEXTURE_SPRITE_ROM,
-	TEXTURE_SPRITE_RAM, TEXTURE_SPRITES, TEXTURES };
+	TEXTURE_SPRITE_RAM, TEXTURE_SPRITES, TEXTURE_OVERLAY, TEXTURES };    /* (units 1 to 15: OpenGL ES 3 has 16) */
 enum { ROM_SIDE = 2048, ROM_SLICE = ROM_SIDE * ROM_SIDE, SPRITES_ACROSS = 32 };
 enum { TILES_ACROSS = 128, TILES_SLICE = TILES_ACROSS * TILES_ACROSS, TILES_SIDE = TILES_ACROSS * 16 };
 
@@ -456,6 +462,22 @@ static const char sprite_source[] =
 	"	shadow_out = uvec4((flags & 16u) != 0u ? 1u : 0u, 0u, 0u, 0u);\n"
 	"}\n";
 
+/* A picture over the frame: its pixels (0xAARRGGBB, the frame's first row at the texture's row 'place.y', as the
+   mixer's) where they are not transparent (alpha 0), the frame left as it is under those that are */
+static const char overlay_source[] =
+	"uniform usampler2DArray overlay;\n"
+	"uniform ivec2 place;\n"
+	"uniform int swap_red_blue;\n"
+	"out vec4 colour;\n"
+	"void main()\n"
+	"{\n"
+	"	uint pixel = texelFetch(overlay, ivec3(ivec2(gl_FragCoord.xy) - place, 0), 0).r;\n"
+	"	if ((pixel >> 24u) == 0u)\n"
+	"		discard;\n"
+	"	vec3 shown = vec3((uvec3(pixel) >> uvec3(16u, 8u, 0u)) & 255u) / 255.0;\n"
+	"	colour = vec4(swap_red_blue != 0 ? shown.bgr : shown, 1.0);\n"
+	"}\n";
+
 static const GLfloat rectangle_corners[] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
 
 static struct
@@ -489,6 +511,8 @@ static struct
 	GLfloat *corners;      /* the sprites' rectangles, 6 corners of x, y and the sprite's number each */
 	size_t corner_room;
 	GLint sprite_buffer, shadowed;
+	GLuint overlay_program;    /* the pictures over the frame's shader (0: not built) */
+	GLint overlay_place, overlay_swap;
 } gl;
 
 static GLuint compile(GLenum kind, const char *version, const char *source, const char *what)
@@ -693,6 +717,17 @@ bool gl_mixer_open(SDL_Renderer *renderer)
 	}
 	else
 		fprintf(stderr, "gl: the sprites drawn by the CPU (the most a texture's side: %d)\n", most_size);
+
+	/* the pictures over the frame's shader, and its texture */
+	gl.overlay_program = build(version, vertex_source, overlay_source, NULL, "pictures over the frame");
+	if (gl.overlay_program)
+	{
+		gl.overlay_place = glGetUniformLocation(gl.overlay_program, "place");
+		gl.overlay_swap = glGetUniformLocation(gl.overlay_program, "swap_red_blue");
+		glUseProgram(gl.overlay_program);
+		glUniform1i(glGetUniformLocation(gl.overlay_program, "overlay"), UNIT_OVERLAY);
+		gl.textures[TEXTURE_OVERLAY] = make_array(UNIT_OVERLAY, GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT, WIDTH, HEIGHT, 1);
+	}
 	glGenFramebuffers(1, &gl.framebuffer);
 	glActiveTexture((GLenum)active);
 	glUseProgram((GLuint)program);
@@ -1349,5 +1384,54 @@ bool gl_mixer_read(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect 
 
 			pixels[(size_t)y * (size_t)row + (size_t)x] = red << 16 | (uint32_t)at[1] << 8 | blue;
 		}
+	return true;
+}
+
+bool gl_mixer_overlay(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *place, const uint32_t *pixels,
+	int row)
+{
+	static uint32_t up[WIDTH * HEIGHT];    /* (the picture in the texture, 'up_width' pixels a row) */
+	static int up_width;
+	bool same = place->w == up_width;
+	GLuint number;
+	gl_state state;
+
+	if (!gl.ready || !gl.overlay_program || place->w <= 0 || place->w > WIDTH || place->h != HEIGHT)
+		return false;
+	for (int y = 0; y < HEIGHT && same; y++)
+		same = memcmp(&up[y * place->w], &pixels[(size_t)y * (size_t)row], (size_t)place->w * sizeof(*up)) == 0;
+	SDL_FlushRenderer(renderer);
+	number = texture_number(texture);
+	if (!number)
+		return false;
+	keep_state(&state);
+	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_BLEND);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glVertexAttribPointer(ATTRIBUTE_CORNER, 2, GL_FLOAT, GL_FALSE, 0, rectangle_corners);
+	glEnableVertexAttribArray(ATTRIBUTE_CORNER);
+	if (!attach(number))
+	{
+		put_state_back(&state);
+		return false;
+	}
+	glActiveTexture(GL_TEXTURE0 + UNIT_OVERLAY);
+	glBindTexture(GL_TEXTURE_2D_ARRAY, gl.textures[TEXTURE_OVERLAY]);
+	if (!same)
+	{
+		/* (up again only when it changed: a page of CONTROLS stays the same for many frames) */
+		for (int y = 0; y < HEIGHT; y++)
+			memcpy(&up[y * place->w], &pixels[(size_t)y * (size_t)row], (size_t)place->w * sizeof(*up));
+		up_width = place->w;
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0, place->w, HEIGHT, 1, GL_RED_INTEGER, GL_UNSIGNED_INT, up);
+	}
+	glUseProgram(gl.overlay_program);
+	glUniform2i(gl.overlay_place, place->x, place->y);
+	glUniform1i(gl.overlay_swap, gl.swap_red_blue);
+	glViewport(place->x, place->y, place->w, place->h);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	put_state_back(&state);
 	return true;
 }

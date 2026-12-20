@@ -1138,8 +1138,25 @@ merged here; this repository adds console/, the ports and their documents.
   package from it (the NSP with Eden's keys and 2.0.0's Switch program); their packs and orunners_assets_check
   --extract's the same, byte for byte (version 2); the console's headless runs 600 frames on the APK's pack, the
   same picture as on the first run's. The computers' first run and iOS's (ios_assets) never went through it.
+- **OPTIONS > CONTROLS without reading the GPU's frame back** (issue 78, for 2.0.1): with the frame mixed on the GPU,
+  the page read it back each frame (gl_mixer_read, glReadPixels), put the keys' and buttons' pictures over it and
+  sent it up again; on a Raspberry Pi 4 the page crawled and froze ("Lagging stops when you open the mapping
+  screen asking to push a button"). Now draw_controls draws them alone over a transparent picture (controls_only)
+  and gl_mixer_overlay draws it over the GPU's frame in the window's texture: a fourth shader that leaves the frame
+  where the picture's alpha is 0, the picture an R32UI texture (unit 15) sent up only when it changes; where it
+  cannot, the frame read back as before. The log says once which ("gl: CONTROLS's pictures drawn over the frame on
+  the GPU"). Checked on Windows (NVIDIA): a run that opens CONTROLS and stays 3,100 frames on it (player 2's page and
+  back), 4,001 frames shown the same hashes on the GPU as on the CPU (--cpu-mixer) and as before, with OpenGL 4.6 and
+  with OpenGL ES 3.2 (SDL_RENDER_DRIVER=opengles2); --gpu-check 3,841 frames, none differ, on both; the same run with
+  --fast and no hashes 6.87 s before, 5.15 to 5.4 s after (the CPU's 6.8). Built with no warnings: Windows, Android,
+  the R36S, the Anbernic, the Switch, the Raspberry Pi. Not tried: a Raspberry Pi 4.
+  Found then, from 2.0.0: forced to OpenGL ES on Windows (SDL_RENDER_DRIVER=opengles2) the game sometimes ends at
+  once with an access violation, about a second in (1 run of 12 to 24 that open CONTROLS, 2.0.0's build as well;
+  none of 24 that do not open it, nor of 24 with --cpu-mixer; none with OpenGL, with --frame-hashes or with
+  AddressSanitizer, which slow it: a race, with the driver or between threads). Not found yet: no debugger here,
+  and Windows kept no record of it. Not known on the devices, which draw with OpenGL ES.
 - 2.0.1: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.1.md: the
-  devices' makers, nothing else; the games and the assets are 2.0.0's.
+  devices' makers and issue 78; the assets are 2.0.0's.
 
 ## To do
 

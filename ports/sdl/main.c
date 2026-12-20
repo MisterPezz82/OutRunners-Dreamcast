@@ -2,9 +2,9 @@
  *    Name:        main.c
  *    Description: the game in a window: SDL2 shows its screens, plays its sound, reads the controls and
  *                 keeps the pace, around the same game and board the headless runs check
- *    Version:     0.1.7
+ *    Version:     0.1.8
  *    Created:     21-10-2026
- *    Modified:    19-12-2026
+ *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -1034,6 +1034,7 @@ static const prompt playstation_prompts[] = {
 
 static SDL_Surface *prompt_sheet;    /* input_prompts.bmp beside the executable, as ARGB */
 static uint32_t controls_picture[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];
+static uint32_t controls_alone[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];    /* (CONTROLS's pictures, for the GPU) */
 
 /* The ChevimanPorts splash after the SEGA presentation (console/splash.c), chevimanports.bmp beside the executable,
    read with SDL (an APK's assets, the Switch's romfs) */
@@ -1078,8 +1079,8 @@ static const prompt *find_prompt(const prompt *list, size_t count, int what)
 	return NULL;
 }
 
-/* One prompt into the picture, its top left at (x, y): its tiles, and the one over them where it has one */
-static void draw_prompt(const prompt *icon, int x, int y)
+/* One prompt into the picture 'into', its top left at (x, y): its tiles, and the one over them where it has one */
+static void draw_prompt(uint32_t *into, const prompt *icon, int x, int y)
 {
 	const uint32_t *sheet = (const uint32_t *)prompt_sheet->pixels;
 	const int pitch = prompt_sheet->pitch / 4;
@@ -1096,7 +1097,7 @@ static void draw_prompt(const prompt *icon, int x, int y)
 				if ((color | 0xFF000000u) == PROMPT_CLEAR || y + row < 0 || y + row >= S32_VIDEO_HEIGHT
 					|| x + column >= S32_VIDEO_MAX_WIDTH)
 					continue;
-				controls_picture[(y + row) * S32_VIDEO_MAX_WIDTH + x + column] = color | 0xFF000000u;
+				into[(y + row) * S32_VIDEO_MAX_WIDTH + x + column] = color | 0xFF000000u;
 			}
 	}
 }
@@ -1122,14 +1123,13 @@ static bool playstation_buttons(int player)
 #endif
 }
 
-/* The left screen's frame with each of the shown player's controls' keys and buttons on its line (all of them:
-   one that works and is not seen was issue 56's) */
-static const uint32_t *with_controls(const uint32_t *pixels)
+/* Each of the shown player's controls' keys and buttons on its line, into the picture 'into' (all of them: one
+   that works and is not seen was issue 56's) */
+static void draw_controls(uint32_t *into)
 {
 	const control_binding *bindings = control_bindings[console_controls_player()];
 	const bool playstation = playstation_buttons(console_controls_player());
 
-	memcpy(controls_picture, pixels, sizeof(controls_picture));
 	for (int control = 0; control < CONTROLS; control++)
 	{
 		const prompt *icon, *first = NULL;
@@ -1142,7 +1142,7 @@ static const uint32_t *with_controls(const uint32_t *pixels)
 			icon = find_prompt(key_prompts, SDL_arraysize(key_prompts), bindings[control].keys[key]);
 			if (!icon || (first && first->row == icon->row && first->column == icon->column))
 				continue;    /* (no picture, or the first key's: Enter and the keypad's) */
-			draw_prompt(icon, x + (shown++ ? CONSOLE_CONTROLS_SECOND_X : 0), y);
+			draw_prompt(into, icon, x + (shown++ ? CONSOLE_CONTROLS_SECOND_X : 0), y);
 			first = first ? first : icon;
 		}
 		shown = 0;
@@ -1152,10 +1152,25 @@ static const uint32_t *with_controls(const uint32_t *pixels)
 
 			icon = playstation ? find_prompt(playstation_prompts, SDL_arraysize(playstation_prompts), what) : NULL;
 			if (icon || (icon = find_prompt(button_prompts, SDL_arraysize(button_prompts), what)) != NULL)
-				draw_prompt(icon, x + CONSOLE_CONTROLS_BUTTON_X + shown++ * CONSOLE_CONTROLS_BUTTON_STEP, y);
+				draw_prompt(into, icon, x + CONSOLE_CONTROLS_BUTTON_X + shown++ * CONSOLE_CONTROLS_BUTTON_STEP, y);
 		}
 	}
+}
+
+/* The left screen's frame with the controls' keys and buttons over it */
+static const uint32_t *with_controls(const uint32_t *pixels)
+{
+	memcpy(controls_picture, pixels, sizeof(controls_picture));
+	draw_controls(controls_picture);
 	return controls_picture;
+}
+
+/* The controls' keys and buttons alone, the rest transparent (0): what the GPU draws over its frame */
+static const uint32_t *controls_only(void)
+{
+	memset(controls_alone, 0, sizeof(controls_alone));
+	draw_controls(controls_alone);
+	return controls_alone;
 }
 #endif
 
@@ -1330,6 +1345,7 @@ static void show_screens(void)
 		int width = 0;
 		const uint32_t *pixels = screen < shown ? s32_video_frame(screen, &width) : NULL;
 		bool gpu = false;    /* (the frame mixed on the GPU, into the texture) */
+		bool gpu_done = false;    /* (... already, and what goes over it drawn there) */
 		const s32_mixing *const mixing = s32_video_mixing(screen);
 
 		gpu_mixed[screen] = false;
@@ -1378,14 +1394,30 @@ static void show_screens(void)
 		{
 			static uint32_t read_back[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];
 
-			if (gpu && draw_on_gpu(&place, first, mixing)
-				&& gl_mixer_read(renderer, texture, &place, read_back + first, S32_VIDEO_MAX_WIDTH))
-				pixels = read_back;
-			pixels = with_controls(pixels);    /* (OPTIONS > CONTROLS: the keys' and buttons' pictures) */
-			gpu = false;
+			/* OPTIONS > CONTROLS: the keys' and buttons' pictures over the frame; over the GPU's, drawn there, with
+			   nothing read back (issue 78: read back each frame, the page crawled on a Raspberry Pi 4); where the
+			   GPU cannot, its frame read back and the pictures put over it here */
+			if (gpu && draw_on_gpu(&place, first, mixing))
+			{
+				static bool said;
+
+				if (gl_mixer_overlay(renderer, texture, &place, controls_only() + first, S32_VIDEO_MAX_WIDTH))
+					gpu_done = true;
+				else if (gl_mixer_read(renderer, texture, &place, read_back + first, S32_VIDEO_MAX_WIDTH))
+					pixels = read_back;
+				if (!said)
+					fprintf(stderr, gpu_done ? "gl: CONTROLS's pictures drawn over the frame on the GPU\n"
+						: "gl: CONTROLS's pictures put over the frame read back\n");
+				said = true;
+			}
+			if (!gpu_done)
+			{
+				pixels = with_controls(pixels);
+				gpu = false;
+			}
 		}
 #endif
-		if (gpu)
+		if (gpu && !gpu_done)
 			gpu = draw_on_gpu(&place, first, mixing);
 		gpu_mixed[screen] = gpu;
 		gpu_places[screen] = place;

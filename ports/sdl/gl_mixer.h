@@ -1,9 +1,9 @@
 /**
  *    Name:        gl_mixer.h
  *    Description: a screen's frame mixed on the GPU, into the window's texture
- *    Version:     0.1.2
+ *    Version:     0.1.3
  *    Created:     19-12-2026
- *    Modified:    19-12-2026
+ *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -37,6 +37,12 @@ bool gl_mixer_draws_sprites(void);
    renderer's, ARGB8888), the frame's column 'first' at its left */
 bool gl_mixer_draw(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *place, int first,
 	const s32_mixing *mixing);
+
+/* Draws a picture over 'place' of 'texture' (a frame mixed there): 'pixels' ('row' pixels a row, 0xAARRGGBB) where
+   they are not transparent (alpha 0), as the CPU puts a picture over the video's frame; nothing read back, the
+   picture sent up only when it changed. False where it cannot (the caller then reads the frame back) */
+bool gl_mixer_overlay(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *place, const uint32_t *pixels,
+	int row);
 
 /* Reads 'place' of 'texture' back into 'pixels' ('row' pixels a row), as the video's frames are: 0x00RRGGBB */
 bool gl_mixer_read(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect *place, uint32_t *pixels, int row);
