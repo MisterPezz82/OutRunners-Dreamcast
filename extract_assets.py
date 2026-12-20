@@ -3,28 +3,36 @@
 Name:        extract_assets.py
 Description: extracts the game's assets from the user's own ROM set, driven by assets.json (as in
              n64decomp/sm64)
-Version:     0.1.1
+Version:     0.1.2
 Created:     25-10-2026
-Modified:    10-11-2026
+Modified:    18-12-2026
 Author:      Sebastian Toyos
 
 Usage:
-  python extract_assets.py [rom folder or .zip]   extract what is missing (default ROM location: rom/)
+  python extract_assets.py [rom folder or .zip]   extract what is missing or out of date (default ROM: rom/)
   python extract_assets.py --force [rom]          extract everything again
   python extract_assets.py --clean                delete every extracted asset
   python extract_assets.py --check [rom]          build back what can go into the ROM and compare the bytes
   --only TYPE[,TYPE]                               with any of them: only the assets of those types
+  --into FOLDER                                    with any of them: the assets' folder instead of assets/
+                                                   (the build's: beside the executables, build/bin/assets)
 
 assets.json holds positions only: every byte comes from the user's own ROM set when the assets are
 extracted, into assets/ (which, like the ROM, stays out of the repository). Each asset is in a format the
 usual tools open (indexed PNG, WAV, text), and --check builds the board's regions back from the files and
 compares them with the set, chip by chip.
 
+An asset is out of date when a file its last extraction read has changed since (symbols.txt, the formats,
+the tools: assets/.inputs.json keeps each one's digest), and is extracted again: the assets always match
+the symbols and the tools they are run with.
+
 Nothing outside assets/ is written or deleted (outrunners-port's issue 24): an asset's path that is not
 inside it stops the tool where assets.json gives it, and is left alone, and said, where the state of the
 last extraction does (assets/.extracted, a file anything may have written).
 """
+import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -42,8 +50,9 @@ import pcm_samples  # noqa: E402
 import tilesets  # noqa: E402
 
 MANIFEST = ROOT / "assets.json"
-ASSETS = ROOT / "assets"
+ASSETS = ROOT / "assets"          # (--into: another folder; an asset's path, assets/..., is then in it)
 STATE = ASSETS / ".extracted"     # manifest version, then the path of every asset extracted
+INPUTS = ASSETS / ".inputs.json"  # by asset path: its manifest entry and the digest of every file it read
 
 REGION_BUILDERS = {
     "program": orunners_rom.build_program,
@@ -54,14 +63,119 @@ REGION_BUILDERS = {
 }
 
 
+def set_folder(folder):
+    """The assets' folder (--into), and the state's files in it"""
+    global ASSETS, STATE, INPUTS
+    ASSETS = Path(folder).resolve()
+    STATE = ASSETS / ".extracted"
+    INPUTS = ASSETS / ".inputs.json"
+
+
+def place(relative_path):
+    """Where an asset's path (assets/..., as assets.json and the state give it) is: in the assets' folder;
+    ValueError for a path that does not start at assets/"""
+    return ASSETS / Path(relative_path).relative_to("assets")
+
+
 def inside_assets(relative_path):
     """Whether an asset's path, as assets.json or the last extraction's state gives it, is inside assets/ as
     the file system has it (its dots and the links out of it followed); assets/ itself is not. Nothing else
     is written or deleted."""
     try:
-        return ASSETS.resolve() in (ROOT / relative_path).resolve().parents
+        return ASSETS.resolve() in place(relative_path).resolve().parents
     except (OSError, RuntimeError, ValueError):    # (a path the system cannot follow: a loop of links, a NUL)
         return False
+
+
+# ---- what an extraction reads ----
+_opened = None    # while an asset is extracted, the paths of the files it opens (the audit hook adds them)
+
+
+def _audit(event, arguments):
+    if event == "open" and _opened is not None and arguments and isinstance(arguments[0], (str, bytes, os.PathLike)):
+        _opened.add(arguments[0])
+
+
+sys.addaudithook(_audit)
+
+
+def _input_of(path):
+    """A file an extraction read, as its path from ROOT with '/', when it decides what the extraction writes;
+    else None: only the repository's files, not the ROM set (manifest_version and the ROM's own bytes say what
+    it holds), not the assets, not Python's caches, and of the C's files only src/table.c (the tables the C
+    reads, where pieces start: rom_tables; the rest of the C only picks the file a piece's section is written
+    in, subjects_of, never its bytes or its layout: a new C alone does not make the data out of date)"""
+    try:
+        full = Path(os.fsdecode(path)).resolve()
+        relative = full.relative_to(ROOT)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if full == ASSETS or ASSETS in full.parents or not full.is_file() or "__pycache__" in relative.parts \
+            or relative.parts[0] in ("rom", "build", ".git"):
+        return None
+    if relative.parts[0] == "src" and relative.as_posix() != "src/table.c":
+        return None
+    return relative.as_posix()
+
+
+def _digest(path):
+    return hashlib.sha1(path.read_bytes()).hexdigest()
+
+
+def _loaded_modules():
+    """The repository's Python files loaded before any asset is extracted (this tool and the modules it
+    imports at its start): an input of every asset"""
+    files = (getattr(module, "__file__", None) for module in list(sys.modules.values()))
+    return {found for found in (_input_of(file) for file in files if file) if found}
+
+
+def entry_text(asset):
+    """An asset's manifest entry as the inputs keep it: another entry, another extraction"""
+    return json.dumps(asset, sort_keys=True)
+
+
+def read_inputs():
+    try:
+        recorded = json.loads(INPUTS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return recorded if isinstance(recorded, dict) else {}
+
+
+def out_of_date(asset, recorded):
+    """Whether the asset's last extraction read a file that has changed since, was made from another manifest
+    entry, or left no record of what it read (an extraction before 0.1.2)"""
+    record = recorded.get(asset["path"])
+    if not isinstance(record, dict) or record.get("entry") != entry_text(asset) \
+            or not isinstance(record.get("files"), dict):
+        return True
+    for relative, digest in record["files"].items():
+        path = ROOT / relative
+        if not path.is_file() or _digest(path) != digest:
+            return True
+    return False
+
+
+def write_inputs(recorded, listed):
+    """What each asset read, for the next run (the assets the state no longer lists go from it)"""
+    INPUTS.parent.mkdir(parents=True, exist_ok=True)
+    kept = {path: record for path, record in recorded.items() if path in listed}
+    INPUTS.write_text(json.dumps(kept, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def extract_recorded(asset, data, region_of, recorded):
+    """extract() with the files it reads recorded under the asset's path: the modules loaded at the start, and
+    every file it opens"""
+    global _opened
+    _opened = set()
+    try:
+        files = extract(asset, data, region_of)
+        read = _loaded_modules() | {found for found in (_input_of(path) for path in _opened) if found}
+    finally:
+        _opened = None
+    recorded[asset["path"]] = {"entry": entry_text(asset),
+                               "files": {relative: _digest(ROOT / relative) for relative in sorted(read)}}
+    return files
 
 
 def load_manifest():
@@ -252,18 +366,15 @@ def extract_sprites(asset, sprites, program, path):
 
 
 def rom_tables(start, end):
-    """[(address, name)] of the program's tables the C reads by name (src/ram.h: a pointer the game sets,
-    NAME_data; in an older C, a macro over the ROM, rom(NAME_ADDRESS)) in start..end: places where data
-    pieces start, besides symbols.txt's data and table lines."""
-    header = (ROOT / "src" / "ram.h").read_text(encoding="ascii")
-    addresses = dict(re.findall(r"^#define (\w+)_ADDRESS 0x([0-9A-F]+)u", header, re.M))
-    found = []
-    for name in re.findall(r"^extern const void \*(\w+)_data;", header, re.M) + \
-            re.findall(r"^#define (\w+) \(\(const \w+ \*\)rom\(", header, re.M):
-        address = int(addresses[name], 16)
-        if start <= address < end:
-            found.append((address, name))
-    return found
+    """[(address, name)] of the program's tables the game loads (src/table.c's registry, { "name", 0xADDRESSu,
+    &name_data }) in start..end: places where data pieces start, besides symbols.txt's data and table lines.
+    src/ram.h has no address of theirs the C does not read."""
+    registry = (ROOT / "src" / "table.c").read_text(encoding="ascii")
+    found = [(int(address, 16), name)
+             for name, address in re.findall(r'^\t\{ "(\w+)", 0x([0-9A-F]+)u, &\1_data \},', registry, re.M)]
+    if not found:
+        raise SystemExit("src/table.c: no table in its registry")
+    return [(address, name) for address, name in found if start <= address < end]
 
 
 def subjects_of(places, symbols_path, sources, folder, code_size):
@@ -296,12 +407,21 @@ def subjects_of(places, symbols_path, sources, folder, code_size):
 
 def write_names(folder):
     """names.txt beside the program's data: the address of every name symbols.txt gives (functions, code,
-    data, variables), which a piece may give for an address; the game reads it to read those pieces."""
-    from formats import common
+    data, variables), which a piece may give for an address; and functions.txt, the numbers of the functions the
+    game calls by number, which a piece gives as name(). The game reads them to read those pieces."""
+    from formats import common, links
     lines = ["# NAME ADDRESS: the names a piece of assets/data may give for an address (symbols.txt)"]
     lines += [f"{name} {address:06X}" for name, address in sorted(common._names()["name"].items())]
+    # (and the devices, whose places the data holds: each device's number over 16 bits, src/ram.h's enum device)
+    places = common.device_places()
+    if set(places) & set(common._names()["name"]):
+        raise SystemExit("write_names: a device of DEVICES has a name of symbols.txt's")
+    lines += [f"{name} {place:06X}" for name, (_start, place) in sorted(places.items())]
     (folder / "names.txt").write_text("\n".join(lines) + "\n", encoding="ascii")
-    return 1
+    lines = ["# NAME NUMBER: the game's number (hex) of each function a piece of assets/data may give, name() (asset_links.txt)"]
+    lines += [f"{name} {number:X}" for name, number in sorted(links.numbers().items())]
+    (folder / "functions.txt").write_text("\n".join(lines) + "\n", encoding="ascii")
+    return 2
 
 
 def walked_records(places, data, start, kept):
@@ -322,7 +442,7 @@ def walked_records(places, data, start, kept):
 
 
 def extract(asset, data, region_of):
-    path = ROOT / asset["path"]
+    path = place(asset["path"])
     kind = asset["type"]
     if kind == "program_data":
         start, end = asset["offset"], asset["offset"] + asset["size"]
@@ -356,7 +476,8 @@ def extract(asset, data, region_of):
         places = data_formats.sound_pieces(symbols, asset["size"])
         sound_c = sorted(source for source in (ROOT / "src" / "sound").glob("*.c") if source.name != "tables.c")
         files = data_formats.export(data, asset["offset"], places, ROOT / asset["formats"], path,
-                                    data_formats.z80_code(data, symbols),
+                                    sorted(data_formats.z80_code(data, symbols) + data_formats.kept_pieces(
+                                        ROOT / asset["formats"], places, asset["size"])),
                                     default_group=subjects_of(places, symbols, sound_c, ROOT / "src" / "sound",
                                                               0xA000))
         # the names the pieces give for places, and their offsets in the chip (the game reads the pieces by them)
@@ -376,7 +497,7 @@ def remove(relative_path):
     folders it leaves empty. Inside assets/ alone, whoever asks."""
     if not inside_assets(relative_path):
         raise SystemExit(f"'{relative_path}' is not inside assets/: nothing removed")
-    path = ROOT / relative_path
+    path = place(relative_path)
     if path.is_dir():
         shutil.rmtree(path)
     elif path.exists():
@@ -406,19 +527,19 @@ def write_state(version, paths):
 
 # each takes the asset and the bytes the ROM has where it goes (what the asset leaves out comes from there)
 REBUILDERS = {
-    "program_data": lambda asset, original: data_formats.build(ROOT / asset["path"], asset["size"], original),
-    "sound_data": lambda asset, original: data_formats.build(ROOT / asset["path"], asset["size"], original),
-    "sprite_records": lambda asset, original: asset_formats.build_sprite_rom(ROOT / asset["path"], asset["size"]),
-    "pcm_samples": lambda asset, original: pcm_samples.build(ROOT / asset["path"], ROOT / asset["layout"],
+    "program_data": lambda asset, original: data_formats.build(place(asset["path"]), asset["size"], original),
+    "sound_data": lambda asset, original: data_formats.build(place(asset["path"]), asset["size"], original),
+    "sprite_records": lambda asset, original: asset_formats.build_sprite_rom(place(asset["path"]), asset["size"]),
+    "pcm_samples": lambda asset, original: pcm_samples.build(place(asset["path"]), ROOT / asset["layout"],
                                                              asset["size"]),
-    "tilesets": lambda asset, original: tilesets.build(asset),
+    "tilesets": lambda asset, original: tilesets.build(dict(asset, path=str(place(asset["path"])))),
 }
 
 
 def assets_ready(manifest):
     """Whether assets/ holds this manifest's extraction, every asset of it."""
     version, _ = read_state()
-    return version == str(manifest["manifest_version"]) and all((ROOT / asset["path"]).exists()
+    return version == str(manifest["manifest_version"]) and all((place(asset["path"])).exists()
                                                                  for asset in manifest["assets"])
 
 
@@ -464,6 +585,12 @@ def check(manifest, rom):
 
 def main():
     arguments = sys.argv[1:]
+    if "--into" in arguments:
+        at = arguments.index("--into")
+        if at + 1 >= len(arguments):
+            raise SystemExit("--into: no folder given")
+        set_folder(arguments[at + 1])
+        del arguments[at:at + 2]
     manifest = load_manifest()
     listed = [asset["path"] for asset in manifest["assets"]]
     saved_version, saved_paths = read_state()
@@ -477,6 +604,7 @@ def main():
         for path in dict.fromkeys(listed + saved_paths):
             remove(path)
         STATE.unlink(missing_ok=True)
+        INPUTS.unlink(missing_ok=True)
         print("Extracted assets removed")
         return 0
 
@@ -505,8 +633,9 @@ def main():
     for path in stale:
         remove(path)
         print(f"  removed {path}")
+    recorded = read_inputs()
     todo = [asset for asset in manifest["assets"]
-            if force or not up_to_date or not (ROOT / asset["path"]).exists()]
+            if force or not up_to_date or not (place(asset["path"])).exists() or out_of_date(asset, recorded)]
     if only is not None:
         # the state keeps every type's paths: these types' as the manifest lists them now
         listed = [path for path in saved_paths if path not in listed] + listed
@@ -525,11 +654,15 @@ def main():
         return regions[name]
     files = 0
     for asset in todo:
+        # (its record goes first: an extraction cut halfway leaves the asset out of date)
+        recorded.pop(asset["path"], None)
+        write_inputs(recorded, listed)
         remove(asset["path"])
         data = region_of(asset["region"])[asset["offset"]:asset["offset"] + asset["size"]]
-        files += extract(asset, data, region_of)
+        files += extract_recorded(asset, data, region_of, recorded)
         print(f"  {asset['path']}")
     write_state(version, listed)
+    write_inputs(recorded, listed)
     print(f"{len(todo)} assets extracted ({files} files)")
     return 0
 

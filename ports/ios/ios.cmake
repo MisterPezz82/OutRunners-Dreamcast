@@ -71,10 +71,10 @@ set(ORUNNERS_IOS_OUTPUTS "")
 # touch.c and forces.c and controls.c, on orunners_game_console, orunners_sound and orunners_extract (the assets
 # out of the player's orunners.zip on the device, main.c's ios_assets); for a device, its .ipa beside it
 function(orunners_ios_game target name identifier)
-	add_executable(${target} MACOSX_BUNDLE ports/sdl/main.c ports/sdl/letters.c ports/sdl/touch.c ports/sdl/forces.c
+	add_executable(${target} MACOSX_BUNDLE ports/sdl/main.c ports/sdl/gl_present.c ports/sdl/gl_mixer.c ports/sdl/letters.c ports/sdl/touch.c ports/sdl/forces.c
 		ports/sdl/controls.c ${ORUNNERS_IOS_RESOURCES})
 	target_include_directories(${target} PRIVATE ports/sdl)
-	target_link_libraries(${target} PRIVATE orunners_game_console orunners_sound orunners_extract SDL3::SDL3-static)
+	target_link_libraries(${target} PRIVATE orunners_extract orunners_game_console orunners_sound SDL3::SDL3-static)
 	target_compile_definitions(${target} PRIVATE ${ORUNNERS_IOS_DEFINITIONS})
 	set_target_properties(${target} PROPERTIES OUTPUT_NAME ${name}
 		MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/ports/ios/Info.plist.in

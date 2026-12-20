@@ -100,10 +100,10 @@ static void map_scroll(int scroll)
 	const uint32_t panel = console_find_object(FUNCTION_route_map_direction_sign_show, 0u);
 
 	pick.scroll = scroll;
-	VIDEO_REGISTER_WORDS(registers->scroll_x_address)[0] = (uint16_t)scroll;
-	VIDEO_REGISTER_WORDS(registers->register_scroll_x_address)[0] = (uint16_t)scroll;
-	VIDEO_REGISTER_WORDS(registers->second_scroll_x_address)[0] = (uint16_t)(scroll - 0x88);
-	VIDEO_REGISTER_WORDS(registers->second_register_scroll_x_address)[0] = (uint16_t)(scroll - 0x88);
+	registers->scroll_x_address[0] = (uint16_t)scroll;
+	registers->register_scroll_x_address[0] = (uint16_t)scroll;
+	registers->second_scroll_x_address[0] = (uint16_t)(scroll - 0x88);
+	registers->second_register_scroll_x_address[0] = (uint16_t)(scroll - 0x88);
 	world->send_video_registers = game->send_video_registers = 0xFFu;
 	if (panel)
 		OBJECT(panel)->x = (uint16_t)(PANEL_X - scroll);
@@ -117,19 +117,19 @@ static void map_set_up(int side)
 	const struct route_map_registers *registers = map_registers();
 
 	screen->progress.route_branches[0] = (uint8_t)side;    /* (the panel's first place) */
-	set_up_background(rom_pointer(0x4868u + (index * 10u + (uint32_t)side * 5u) * 4u));
+	set_up_background(&route_map_backgrounds[index * 2u + (uint32_t)side]);
 	queue_palette(route_map_background_palette);
-	io_write16(route_map_sea_colour_addresses[index], 0u);
+	video_colour(route_map_sea_colour_addresses[index], 0u);
 	console_page_select(registers->pages_address, route_map_routes_pages[index]);
 	console_page_select(registers->second_pages_address, route_map_world_pages[index]);
-	VIDEO_REGISTER_WORDS(registers->zoom_x_address)[0] = 0x200u;
-	VIDEO_REGISTER_WORDS(registers->zoom_y_address)[0] = 0x200u;
-	VIDEO_REGISTER_WORDS(registers->zoom_center_x_address)[0] = 0xA0u;
-	VIDEO_REGISTER_WORDS(registers->zoom_center_y_address)[0] = 0x70u;
-	VIDEO_REGISTER_WORDS(registers->scroll_y_address)[0] = 0x70u;
-	VIDEO_REGISTER_WORDS(registers->register_scroll_y_address)[0] = 0x70u;
-	VIDEO_REGISTER_WORDS(registers->second_scroll_y_address)[0] = 0u;
-	VIDEO_REGISTER_WORDS(registers->second_register_scroll_y_address)[0] = 0u;
+	registers->zoom_x_address[0] = 0x200u;
+	registers->zoom_y_address[0] = 0x200u;
+	registers->zoom_center_x_address[0] = 0xA0u;
+	registers->zoom_center_y_address[0] = 0x70u;
+	registers->scroll_y_address[0] = 0x70u;
+	registers->register_scroll_y_address[0] = 0x70u;
+	registers->second_scroll_y_address[0] = 0u;
+	registers->second_register_scroll_y_address[0] = 0u;
 	start_object()->handler = FUNCTION_route_map_direction_sign_show;
 	map_scroll(route_map_whole_scroll_xs[side]);
 }
@@ -202,8 +202,8 @@ int console_route_select_frame(uint32_t pressed)
 		   race's background was 112 lines lower, the sky over a hill black, a player's screenshot) */
 		const struct route_map_registers *registers = map_registers();
 
-		VIDEO_REGISTER_WORDS(registers->zoom_center_x_address)[0] = 0u;
-		VIDEO_REGISTER_WORDS(registers->zoom_center_y_address)[0] = 0u;
+		registers->zoom_center_x_address[0] = 0u;
+		registers->zoom_center_y_address[0] = 0u;
 		world->send_video_registers = game->send_video_registers = 0xFFu;
 		pick.running = false;
 		clear_objects();

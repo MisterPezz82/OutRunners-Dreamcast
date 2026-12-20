@@ -3,7 +3,7 @@
  *    Description: the name entry after a record: the certificate, the letters' drum, the LCD, the car, the drivers and the course's name
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -20,13 +20,13 @@ uint32_t CONSOLE_ORIGINAL(course_record_beaten)(void)
 	uint32_t zero = 0;
 	uint32_t course_number = 0, player = 0;
 
-	if (RACE(screen->race_copy)->state.finished != 0u)
+	if (host_of(screen)->race_copy->state.finished != 0u)
 	{
 		course_number = screen->built_stage;
 		course_number = (uint8_t)(course_number - 0x15u);
 		screen->record_course = course_number;
 		player = screen->player;
-		if (screen->places[(int32_t)player] == 0u && screen->progress.checkpoint_times_by_player[(int32_t)(player + 0x28u)] < game->course_record_times[course_number * 3u])
+		if (screen->places[(int32_t)player] == 0u && screen->progress.checkpoint_times_by_player[(int32_t)(player + 0x28u)] < game->course_records[course_number].time)
 		{
 			zero = 1u == 0u;
 			return zero;
@@ -54,9 +54,13 @@ void name_entry_update(void)
 {
 	uint8_t letter_index = 0, steps = 0;
 	uint16_t new_angle = 0;
-	uint32_t background_setup = 0, palette_fades = 0, player_time = 0, text_field = 0, text_record = 0;
-	struct object *object = NULL;
+	uint32_t player_time = 0;
+	const struct background_setup *background_setup = NULL;
+	struct name_text *name_record = NULL;
+	struct object *object = NULL, *text_field = NULL;
 	const uint32_t *handler_list = NULL;
+	const struct palette_fade_list *palette_fades = NULL;
+	struct time_text *time_record = NULL;
 	uint8_t letters_left = 0;
 	uint16_t spin_frames = 0;
 
@@ -67,10 +71,10 @@ void name_entry_update(void)
 		world->lcd_restart_frames = 0u;
 		object = start_object();
 		object->handler = FUNCTION_name_entry_lcd_update;
-		object->name_entry_lcd.name_entry = address_of(current_object);
-		background_setup = name_entry_backgrounds_ADDRESS + screen->index * 5u * 4u;
-		set_up_background(rom_pointer(background_setup));
-		palette_fades = name_entry_palette_fades_ADDRESS;
+		host_of(object)->name_entry_lcd.name_entry = current_object;
+		background_setup = &name_entry_backgrounds[screen->index];
+		set_up_background(background_setup);
+		palette_fades = name_entry_palette_fades;
 		start_palette_fades(palette_fades);
 		time_digits_start();
 		handler_list = name_entry_objects;
@@ -79,7 +83,7 @@ void name_entry_update(void)
 		do
 		{
 			object = start_object();
-			object->name_entry_letter.name_entry = address_of(current_object);
+			host_of(object)->name_entry_letter.name_entry = current_object;
 			object->handler = FUNCTION_name_entry_letter_update;
 			letters_left = letter_index;
 			letter_index = (uint8_t)(letters_left - 1u);
@@ -91,19 +95,15 @@ void name_entry_update(void)
 		current_object->name_entry.wheel_angle = 0xA80u;
 		current_object->name_entry.letter = 0xFFu;
 		player_time = screen->progress.checkpoint_times_by_player[screen->player + 0x28u];
-		text_field = address_of(current_object) + 0x9Au;
-		OBJECT(text_field - 0x9Au)->name_entry.name_x = 0xF8u;
-		text_field += 2u;
-		OBJECT(text_field - 0x9Cu)->name_entry.name_y = 0x54u;
-		OBJECT(text_field - 0x9Cu)->name_entry.name_attribute = 0xF0u;
-		text_field = address_of(current_object) + 0xA4u;
-		OBJECT(text_field - 0xA4u)->name_entry.time_x = 0xA8u;
-		text_field += 2u;
-		OBJECT(text_field - 0xA6u)->name_entry.time_y = 0x54u;
-		text_field += 2u;
-		OBJECT(text_field - 0xA8u)->name_entry.time_attribute = 0xF0u;
-		text_field += 2u;
-		time_to_text(player_time, text_field);
+		text_field = current_object;
+		text_field->name_entry.name.x = 0xF8u;
+		text_field->name_entry.name.y = 0x54u;
+		text_field->name_entry.name.attribute = 0xF0u;
+		text_field = current_object;
+		text_field->name_entry.time.x = 0xA8u;
+		text_field->name_entry.time.y = 0x54u;
+		text_field->name_entry.time.attribute = 0xF0u;
+		time_to_text(player_time, &text_field->name_entry.time.characters[0]);
 		current_object->state++;
 		current_object->name_entry.wheel_angle += 0x20u;
 		spin_frames = current_object->name_entry.spin_frames;
@@ -132,10 +132,10 @@ void name_entry_update(void)
 		name_entry_store_record();
 		return;
 	case 4:
-		text_record = address_of(current_object) + 0xA4u;
-		draw_text(rom_pointer(text_record));
-		text_record = address_of(current_object) + 0x9Au;
-		draw_text(rom_pointer(text_record));
+		time_record = &current_object->name_entry.time;
+		draw_text(time_record->x, time_record->y, time_record->attribute, time_record->characters);
+		name_record = &current_object->name_entry.name;
+		draw_text(name_record->x, name_record->y, name_record->attribute, name_record->letters);
 		return;
 	}
 	steps = (uint8_t)current_object->name_entry.turn_steps;
@@ -291,7 +291,7 @@ void name_entry_choose(void)
 				letter_character = name_entry_letters[current_object->name_entry.letter];
 				if ((world->game_frame_count & 4u) == 0u)
 					letter_character = 0u;
-				current_object->name_entry.name[(int32_t)name_place] = letter_character;
+				current_object->name_entry.name.letters[(int32_t)name_place] = letter_character;
 				timer = current_object->name_entry.timer;
 				current_object->name_entry.timer = timer - 1u;
 				if (timer != 1u)
@@ -317,7 +317,7 @@ void name_entry_choose(void)
 			letter_character = name_entry_letters[saved_letter];
 			if (entered_letter == 0x1Du)
 				letter_character = 0x20u;
-			current_object->name_entry.name[(int32_t)name_place] = letter_character;
+			current_object->name_entry.name.letters[(int32_t)name_place] = letter_character;
 			name_place = (uint8_t)(name_place + 1u);
 			if (name_place == 3u)
 			{
@@ -329,7 +329,7 @@ void name_entry_choose(void)
 		case 2:
 			if (letter == 0x1Eu)
 			{
-				current_object->name_entry.name[(int32_t)name_place] = 0u;
+				current_object->name_entry.name.letters[(int32_t)name_place] = 0u;
 				name_place = (uint8_t)(name_place - 1u);
 				break;
 			}
@@ -348,7 +348,7 @@ void name_entry_choose(void)
 			letter_character = name_entry_letters[saved_letter];
 			if (entered_letter == 0x1Du)
 				letter_character = 0x20u;
-			current_object->name_entry.name[(int32_t)name_place] = letter_character;
+			current_object->name_entry.name.letters[(int32_t)name_place] = letter_character;
 			name_place = (uint8_t)(name_place + 1u);
 			if (name_place == 3u)
 			{
@@ -365,7 +365,7 @@ void name_entry_choose(void)
 	letter_character = name_entry_letters[current_object->name_entry.letter];
 	if ((world->game_frame_count & 4u) == 0u)
 		letter_character = 0u;
-	current_object->name_entry.name[(int32_t)name_place] = letter_character;
+	current_object->name_entry.name.letters[(int32_t)name_place] = letter_character;
 	timer = current_object->name_entry.timer;
 	current_object->name_entry.timer = timer - 1u;
 	if (timer != 1u)
@@ -387,14 +387,14 @@ void name_entry_finish(uint32_t name_place)
 	uint32_t element = 0;
 
 	current_object->name_entry.open = 0u;
-	current_object->name_entry.name[(int32_t)name_place] = 0u;
-	entered_name = (current_object->name_entry.name[0] | ((uint32_t)current_object->name_entry.name[1] << 8u) | ((uint32_t)current_object->name_entry.name[2] << 16u) | ((uint32_t)current_object->name_entry.name[3] << 24u));
+	current_object->name_entry.name.letters[(int32_t)name_place] = 0u;
+	entered_name = (current_object->name_entry.name.letters[0] | ((uint32_t)current_object->name_entry.name.letters[1] << 8u) | ((uint32_t)current_object->name_entry.name.letters[2] << 16u) | ((uint32_t)current_object->name_entry.name.letters[3] << 24u));
 	if (entered_name == 0u)
 	{
-		current_object->name_entry.name[0] = 0x2Du;
-		current_object->name_entry.name[1] = 0x2Du;
-		current_object->name_entry.name[2] = 0x2Du;
-		current_object->name_entry.name[3] = 0u;
+		current_object->name_entry.name.letters[0] = 0x2Du;
+		current_object->name_entry.name.letters[1] = 0x2Du;
+		current_object->name_entry.name.letters[2] = 0x2Du;
+		current_object->name_entry.name.letters[3] = 0u;
 		current_object->state++;
 		current_object->name_entry.timer = 0x3Cu;
 		current_object->name_entry.spin_frames = 0u;
@@ -415,10 +415,10 @@ void name_entry_finish(uint32_t name_place)
 		element = rejected_name[0];
 		rejected_name++;
 	} while (entered_name != element);
-	current_object->name_entry.name[0] = 0x2Du;
-	current_object->name_entry.name[1] = 0x2Du;
-	current_object->name_entry.name[2] = 0x2Du;
-	current_object->name_entry.name[3] = 0u;
+	current_object->name_entry.name.letters[0] = 0x2Du;
+	current_object->name_entry.name.letters[1] = 0x2Du;
+	current_object->name_entry.name.letters[2] = 0x2Du;
+	current_object->name_entry.name.letters[3] = 0u;
 	current_object->state++;
 	current_object->name_entry.timer = 0x3Cu;
 	current_object->name_entry.spin_frames = 0u;
@@ -432,8 +432,9 @@ void name_entry_finish(uint32_t name_place)
    state 4; every frame it draws the time and the name (draw_text). */
 void name_entry_store_record(void)
 {
-	uint32_t text_record = 0;
+	struct name_text *name_record = NULL;
 	struct race *race = NULL;
+	struct time_text *time_record = NULL;
 	uint16_t timer = 0;
 
 	timer = current_object->name_entry.timer;
@@ -442,35 +443,37 @@ void name_entry_store_record(void)
 	{
 		screen->button_lamps = 0u;
 		screen->game_step = 0x15u;
-		race = pointer_to(screen->race);
+		race = host_of(screen)->race;
 		race->record_serial++;
 		race->finish_time = screen->progress.checkpoint_times_by_player[screen->player + 0x28u];
 		race->record_model = player_car->model;
-		race->record_name = current_object->name_entry.name[0];
-		race->record_name_rest = (current_object->name_entry.name[1] | ((uint32_t)current_object->name_entry.name[2] << 8u));
+		race->record_name = current_object->name_entry.name.letters[0];
+		race->record_name_rest = (current_object->name_entry.name.letters[1] | ((uint32_t)current_object->name_entry.name.letters[2] << 8u));
 		race->record_course = screen->built_stage - 0x15u;
 		current_object->state++;
 	}
-	text_record = address_of(current_object) + 0xA4u;
-	draw_text(rom_pointer(text_record));
-	text_record = address_of(current_object) + 0x9Au;
-	draw_text(rom_pointer(text_record));
+	time_record = &current_object->name_entry.time;
+	draw_text(time_record->x, time_record->y, time_record->attribute, time_record->characters);
+	name_record = &current_object->name_entry.name;
+	draw_text(name_record->x, name_record->y, name_record->attribute, name_record->letters);
 }
 
 /* The seconds left as the countdown number (timer frames / 30 in BCD, time_digits_draw), then the time
    and the name (draw_text): each frame of states 1 and 2. */
 void name_entry_draw_time(void)
 {
-	uint32_t remaining_time = 0, text_record = 0;
+	uint32_t remaining_time = 0;
+	struct name_text *name_record = NULL;
+	struct time_text *time_record = NULL;
 
 	remaining_time = current_object->name_entry.timer;
 	remaining_time = remaining_time / 0x1Eu;
 	remaining_time = binary_to_bcd(remaining_time);
 	time_digits_draw(remaining_time);
-	text_record = address_of(current_object) + 0xA4u;
-	draw_text(rom_pointer(text_record));
-	text_record = address_of(current_object) + 0x9Au;
-	draw_text(rom_pointer(text_record));
+	time_record = &current_object->name_entry.time;
+	draw_text(time_record->x, time_record->y, time_record->attribute, time_record->characters);
+	name_record = &current_object->name_entry.name;
+	draw_text(name_record->x, name_record->y, name_record->attribute, name_record->letters);
 }
 
 /* A letter on the name entry's drum (font 2DE; index 0-31: A-Z ! ? . and the right arrow, the left arrow
@@ -491,7 +494,7 @@ void name_entry_letter_update(void)
 	uint16_t spin_frames = 0;
 	uint32_t toward_front = 0;
 
-	object = pointer_to(current_object->name_entry_letter.name_entry);
+	object = host_of(current_object)->name_entry_letter.name_entry;
 	if (object->name_entry.open == 0u)
 	{
 		current_object->flags = 0u;
@@ -596,14 +599,14 @@ void name_entry_lcd_update(void)
 	case 0:
 		clear_lcd();
 		screen->dj_face = 0xFFu;
-		move_bytes(address_of(screen) + 0xF13u, current_object->name_entry_lcd.name_entry + 0xAAu, 7u);
+		memcpy(&screen->lcd_text[3], &host_of(current_object)->name_entry_lcd.name_entry->name_entry.time.characters[0], 0x7u);
 		current_object->state++;
 		break;
 	case 1:
 		break;
 	}
-	object = pointer_to(current_object->name_entry_lcd.name_entry);
-	name_place = pointer_to(address_of(object) + 0xA0u);
+	object = host_of(current_object)->name_entry_lcd.name_entry;
+	name_place = &object->name_entry.name.letters[0];
 	lcd_place = &screen->lcd_text[12];
 	characters_left = 3u;
 	do

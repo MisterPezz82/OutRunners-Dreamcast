@@ -3,7 +3,7 @@
  *    Description: unpacking the tile pages and the lists of packed blocks, a step each frame
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -16,14 +16,14 @@
    low three bits + 2, or when they are 0 the next byte + 1; a 0 byte ends the data); 00 takes two bits
    more (a length of 2-5) and a byte (an offset back of -1 to -256); a length copies that many bytes from
    that far back in what has been unpacked. */
-void unpack(uint32_t source, uint32_t destination)
+void unpack(const uint8_t *source, uint32_t destination)
 {
 	uint32_t carry = 0;
 	uint8_t flags = 0, length_byte = 0;
 	uint32_t copy_count = 0, copy_source = 0, flags_left = 0;
 	uint32_t length_bits = 0;
 
-	flags = PACKED_BYTES(source)[0];
+	flags = source[0];
 	flags_left = 9u;
 	source++;
 	for (;;)
@@ -31,7 +31,7 @@ void unpack(uint32_t source, uint32_t destination)
 		flags_left--;
 		if (flags_left == 0u)
 		{
-			flags = PACKED_BYTES(source)[0];
+			flags = source[0];
 			flags_left = 8u;
 			source++;
 		}
@@ -39,7 +39,7 @@ void unpack(uint32_t source, uint32_t destination)
 		flags = (uint8_t)(flags * 2u);
 		if (carry)
 		{
-			UNPACKED_BYTES(destination)[0] = PACKED_BYTES(source)[0];
+			video_tile_byte(destination, source[0]);
 			source++;
 			destination++;
 			continue;
@@ -47,7 +47,7 @@ void unpack(uint32_t source, uint32_t destination)
 		flags_left--;
 		if (flags_left == 0u)
 		{
-			flags = PACKED_BYTES(source)[0];
+			flags = source[0];
 			flags_left = 8u;
 			source++;
 		}
@@ -55,17 +55,17 @@ void unpack(uint32_t source, uint32_t destination)
 		flags = (uint8_t)(flags * 2u);
 		if (carry)
 		{
-			copy_source = 0xFFFF0000u | (PACKED_BYTES(source)[0] | ((uint32_t)PACKED_BYTES(source)[1] << 8u));
+			copy_source = 0xFFFF0000u | (source[0] | (source[1] << 8u));
 			length_byte = (uint8_t)copy_source;
 			copy_source = (int32_t)copy_source >> 3;
 			length_bits = length_byte & 7u;
 			copy_count = length_bits;
-			source += 2u;
+			source += 2;
 			if (length_bits != 0u)
 				copy_count += 2u;
 			else
 			{
-				copy_count = PACKED_BYTES(source)[0];
+				copy_count = source[0];
 				source++;
 				if (copy_count == 0u)
 					break;
@@ -78,7 +78,7 @@ void unpack(uint32_t source, uint32_t destination)
 			flags_left--;
 			if (flags_left == 0u)
 			{
-				flags = PACKED_BYTES(source)[0];
+				flags = source[0];
 				flags_left = 8u;
 				source++;
 			}
@@ -88,21 +88,21 @@ void unpack(uint32_t source, uint32_t destination)
 			flags_left--;
 			if (flags_left == 0u)
 			{
-				flags = PACKED_BYTES(source)[0];
+				flags = source[0];
 				flags_left = 8u;
 				source++;
 			}
 			carry = (uint8_t)(flags * 2u) < flags;
 			flags = (uint8_t)(flags * 2u);
 			copy_count = copy_count * 2u + carry;
-			copy_source = 0xFFFFFF00u | PACKED_BYTES(source)[0];
+			copy_source = 0xFFFFFF00u | source[0];
 			source++;
 			copy_count += 2u;
 		}
-		copy_source += destination;
+		copy_source = destination + copy_source;
 		do
 		{
-			UNPACKED_BYTES(destination)[0] = UNPACKED_BYTES(copy_source)[0];
+			video_tile_byte(destination, video_tile_byte_at(copy_source));
 			copy_count--;
 			copy_source++;
 			destination++;
@@ -120,7 +120,8 @@ void unpack_queued_step(void)
 {
 	uint32_t carry = 0;
 	uint8_t copy_count = 0, flags = 0, length_byte = 0;
-	uint32_t copy_source = 0, destination = 0, flags_left = 0, source = 0, unpack_copy_source = 0, unpack_destination = 0, unpack_read_place = 0;
+	uint32_t copy_source = 0, destination = 0, flags_left = 0, unpack_copy_source = 0, unpack_destination = 0, unpack_read_place = 0;
+	const uint8_t *source = NULL;
 	struct unpack_request *request = NULL;
 	uint8_t unpack_copy_count = 0;
 	uint32_t length_bits = 0;
@@ -131,7 +132,7 @@ void unpack_queued_step(void)
 		{
 			unpack_copy_source = screen->unpack_copy_source;
 			unpack_destination = screen->unpack_destination;
-			UNPACKED_BYTES(unpack_destination)[0] = UNPACKED_BYTES(unpack_copy_source)[0];
+			video_tile_byte(unpack_destination, video_tile_byte_at(unpack_copy_source));
 			screen->unpack_copy_source = unpack_copy_source + 1u;
 			screen->unpack_destination = unpack_destination + 1u;
 			unpack_copy_count = screen->unpack_copy_count;
@@ -149,11 +150,11 @@ void unpack_queued_step(void)
 			screen->unpack_state = 0u;
 			return;
 		}
-		request = pointer_to(address_of(screen) + 0xC00u + unpack_read_place * 2u * 4u);
+		request = &screen->unpack_queue[unpack_read_place];
 		screen->unpack_read_place = (unpack_read_place + 1u) & 0x3Fu;
-		source = request->source;
+		source = host_of(request)->packed_data;
 		destination = request->destination;
-		flags = PACKED_BYTES(source)[0];
+		flags = source[0];
 		flags_left = 9u;
 		screen->unpack_state = (screen->unpack_state & 0xFFu) | 0x100u;
 		source++;
@@ -162,7 +163,7 @@ void unpack_queued_step(void)
 	{
 		flags = screen->unpack_flags;
 		flags_left = screen->unpack_flags_left;
-		source = screen->unpack_source;
+		source = host_of(screen)->unpack_source;
 		destination = screen->unpack_destination;
 	}
 	for (;;)
@@ -170,7 +171,7 @@ void unpack_queued_step(void)
 		flags_left--;
 		if (flags_left == 0u)
 		{
-			flags = PACKED_BYTES(source)[0];
+			flags = source[0];
 			flags_left = 8u;
 			source++;
 		}
@@ -178,17 +179,17 @@ void unpack_queued_step(void)
 		flags = (uint8_t)(flags * 2u);
 		if (carry)
 		{
-			UNPACKED_BYTES(destination)[0] = PACKED_BYTES(source)[0];
+			video_tile_byte(destination, source[0]);
 			screen->unpack_flags = flags;
 			screen->unpack_flags_left = flags_left;
-			screen->unpack_source = source + 1u;
+			host_of(screen)->unpack_source = source + 1;
 			screen->unpack_destination = destination + 1u;
 			return;
 		}
 		flags_left--;
 		if (flags_left == 0u)
 		{
-			flags = PACKED_BYTES(source)[0];
+			flags = source[0];
 			flags_left = 8u;
 			source++;
 		}
@@ -196,37 +197,37 @@ void unpack_queued_step(void)
 		flags = (uint8_t)(flags * 2u);
 		if (carry == 0u)
 			break;
-		copy_source = 0xFFFF0000u | (PACKED_BYTES(source)[0] | ((uint32_t)PACKED_BYTES(source)[1] << 8u));
+		copy_source = 0xFFFF0000u | (source[0] | (source[1] << 8u));
 		length_byte = (uint8_t)copy_source;
 		copy_source = (int32_t)copy_source >> 3;
 		length_bits = length_byte & 7u;
 		copy_count = (uint8_t)length_bits;
-		source += 2u;
+		source += 2;
 		if (length_bits != 0u)
 		{
 			copy_count++;
-			copy_source += destination;
-			UNPACKED_BYTES(destination)[0] = UNPACKED_BYTES(copy_source)[0];
+			copy_source = destination + copy_source;
+			video_tile_byte(destination, video_tile_byte_at(copy_source));
 			screen->unpack_flags = flags;
 			screen->unpack_flags_left = flags_left;
 			screen->unpack_copy_source = copy_source + 1u;
 			screen->unpack_copy_count = copy_count;
-			screen->unpack_source = source;
+			host_of(screen)->unpack_source = source;
 			screen->unpack_destination = destination + 1u;
 			screen->unpack_state = (screen->unpack_state & 0xFFu) | 0xFF00u;
 			return;
 		}
-		copy_count = PACKED_BYTES(source)[0];
+		copy_count = source[0];
 		source++;
 		if (copy_count != 0u)
 		{
-			copy_source += destination;
-			UNPACKED_BYTES(destination)[0] = UNPACKED_BYTES(copy_source)[0];
+			copy_source = destination + copy_source;
+			video_tile_byte(destination, video_tile_byte_at(copy_source));
 			screen->unpack_flags = flags;
 			screen->unpack_flags_left = flags_left;
 			screen->unpack_copy_source = copy_source + 1u;
 			screen->unpack_copy_count = copy_count;
-			screen->unpack_source = source;
+			host_of(screen)->unpack_source = source;
 			screen->unpack_destination = destination + 1u;
 			screen->unpack_state = (screen->unpack_state & 0xFFu) | 0xFF00u;
 			return;
@@ -237,11 +238,11 @@ void unpack_queued_step(void)
 			screen->unpack_state = 0u;
 			return;
 		}
-		request = pointer_to(address_of(screen) + 0xC00u + unpack_read_place * 2u * 4u);
+		request = &screen->unpack_queue[unpack_read_place];
 		screen->unpack_read_place = (unpack_read_place + 1u) & 0x3Fu;
-		source = request->source;
+		source = host_of(request)->packed_data;
 		destination = request->destination;
-		flags = PACKED_BYTES(source)[0];
+		flags = source[0];
 		flags_left = 9u;
 		screen->unpack_state = (screen->unpack_state & 0xFFu) | 0x100u;
 		source++;
@@ -250,7 +251,7 @@ void unpack_queued_step(void)
 	flags_left--;
 	if (flags_left == 0u)
 	{
-		flags = PACKED_BYTES(source)[0];
+		flags = source[0];
 		flags_left = 8u;
 		source++;
 	}
@@ -260,23 +261,23 @@ void unpack_queued_step(void)
 	flags_left--;
 	if (flags_left == 0u)
 	{
-		flags = PACKED_BYTES(source)[0];
+		flags = source[0];
 		flags_left = 8u;
 		source++;
 	}
 	carry = (uint8_t)(flags * 2u) < flags;
 	flags = (uint8_t)(flags * 2u);
 	copy_count = (uint8_t)(copy_count * 2u + carry);
-	copy_source = 0xFFFFFF00u | PACKED_BYTES(source)[0];
+	copy_source = 0xFFFFFF00u | source[0];
 	source++;
 	copy_count++;
-	copy_source += destination;
-	UNPACKED_BYTES(destination)[0] = UNPACKED_BYTES(copy_source)[0];
+	copy_source = destination + copy_source;
+	video_tile_byte(destination, video_tile_byte_at(copy_source));
 	screen->unpack_flags = flags;
 	screen->unpack_flags_left = flags_left;
 	screen->unpack_copy_source = copy_source + 1u;
 	screen->unpack_copy_count = copy_count;
-	screen->unpack_source = source;
+	host_of(screen)->unpack_source = source;
 	screen->unpack_destination = destination + 1u;
 	screen->unpack_state = (screen->unpack_state & 0xFFu) | 0xFF00u;
 }
@@ -286,42 +287,38 @@ void unpack_queued_step(void)
    unpack_tile_pages does the same for a list of tile pages. */
 void unpack_list(const struct packed_block_entry *block_list)
 {
-	uint32_t destination = 0, source = 0, source_2 = 0;
-	uint32_t next_entry = 0;
+	uint32_t destination = 0;
+	const uint8_t *source = NULL, *source_2 = NULL;
+	const struct packed_block_entry *next_entry = NULL;
 
 	do
 	{
 		source_2 = block_list->source;
 		destination = block_list->destination;
-		next_entry = address_of(&block_list->destination) + 4u;
+		next_entry = block_list + 1;
 		source = source_2;
-		r12 = next_entry;
 		unpack(source, destination);
-		block_list = rom_pointer(r12);
-	} while ((int32_t)block_list->source >= 0);
+		block_list = next_entry;
+	} while ((int32_t)block_list->end >= 0);
 }
 
 /* Unpacks a list of tilemap pages into video RAM at once (unpack): each 32-bit entry a page number in
    its top byte (the page at 300000 + 400 * page) and the address of its packed data below, closed by a
    negative entry; the list format of queue_tile_pages. */
-uint32_t unpack_tile_pages(uint32_t page_list, uint32_t list_next)
+void unpack_tile_pages(const struct tile_page_entry *page_list)
 {
-	uint32_t destination = 0, entry_word = 0, page_bits = 0, source = 0;
-	uint32_t next_entry = 0;
+	uint32_t destination = 0;
+	const uint8_t *source = NULL;
+	const struct tile_page_entry *next_entry = NULL;
 
-	while ((int32_t)TILE_PAGE_ENTRIES(page_list)[0] >= 0)
+	while (page_list->page < 0x80u)
 	{
-		page_bits = TILE_PAGE_ENTRIES(page_list)[0];
-		entry_word = page_bits;
-		page_bits &= ~0xFFFFFFu;
-		destination = 0x300000u + (byte_swap32(page_bits) << 8) * 4u;
-		next_entry = page_list + 4u;
-		source = entry_word ^ page_bits;
-		list_next = next_entry;
+		destination = DEVICE_PLACE(TILE_PAGES, 0u) + ((uint32_t)page_list->page << 8) * 4u;
+		next_entry = page_list + 1;
+		source = page_list->packed;
 		unpack(source, destination);
-		page_list = list_next;
+		page_list = next_entry;
 	}
-	return list_next;
 }
 
 /* Unused: queues the entries of an unpack_list list (the packed data's address, where to unpack it;
@@ -337,14 +334,14 @@ void queue_unpack_list(const struct packed_block_entry *block_list)
 	do
 	{
 		unpack_write_place = screen->unpack_write_place;
-		request = pointer_to(address_of(screen) + 0xC00u + unpack_write_place * 2u * 4u);
+		request = &screen->unpack_queue[unpack_write_place];
 		screen->unpack_write_place = (unpack_write_place + 1u) & 0x3Fu;
 		destination = block_list->destination;
-		request->source = block_list->source;
+		host_of(request)->packed_data = block_list->source;
 		request->destination = destination;
 		screen->unpack_state = (screen->unpack_state & 0xFF00u) | 0xFFu;
-		block_list = block_list + 1;
-	} while ((int32_t)block_list->source >= 0);
+		block_list++;
+	} while ((int32_t)block_list->end >= 0);
 }
 
 /* Queues the tilemap pages of the list R10 to be unpacked into video RAM: each 32-bit entry a page
@@ -352,22 +349,21 @@ void queue_unpack_list(const struct packed_block_entry *block_list)
    closed by a negative entry; the requests go into the screen's ring of 64 at C00 (unpack_write_place
    the place) and unpack_state says there is work. Used by set_up_background, ranking_background_load and
    race_background_update. */
-void queue_tile_pages(uint32_t page_list)
+void queue_tile_pages(const struct tile_page_entry *page_list)
 {
-	uint32_t page_bits = 0, page_entry = 0, unpack_write_place = 0;
+	uint32_t unpack_write_place = 0;
+	const struct tile_page_entry *entry = NULL;
 	struct unpack_request *request = NULL;
 
-	while ((int32_t)TILE_PAGE_ENTRIES(page_list)[0] >= 0)
+	while (page_list->page < 0x80u)
 	{
 		unpack_write_place = screen->unpack_write_place;
-		request = pointer_to(address_of(screen) + 0xC00u + unpack_write_place * 2u * 4u);
+		request = &screen->unpack_queue[unpack_write_place];
 		screen->unpack_write_place = (unpack_write_place + 1u) & 0x3Fu;
-		page_bits = TILE_PAGE_ENTRIES(page_list)[0];
-		page_entry = page_bits;
-		page_bits &= ~0xFFFFFFu;
-		request->source = page_entry ^ page_bits;
-		request->destination = 0x300000u + (byte_swap32(page_bits) << 8) * 4u;
+		entry = page_list;
+		host_of(request)->packed_data = entry->packed;
+		request->destination = DEVICE_PLACE(TILE_PAGES, 0u) + ((uint32_t)entry->page << 8) * 4u;
 		screen->unpack_state = (screen->unpack_state & 0xFF00u) | 0xFFu;
-		page_list += 4u;
+		page_list++;
 	}
 }

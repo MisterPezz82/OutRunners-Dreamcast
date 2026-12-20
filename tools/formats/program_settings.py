@@ -5,7 +5,7 @@ Description: the program's defaults and small tables: the settings' and the book
              test mode's cells and items, the time's digits, the signature
 Version:     0.1.0
 Created:     27-10-2026
-Modified:    11-11-2026
+Modified:    18-12-2026
 Author:      Sebastian Toyos
 
 Every format writes the typed format of tools/core/formats/typed.py (from_text is typed.from_text): a
@@ -25,9 +25,6 @@ The formats (one dictionary for every module of tools/formats, so their names st
 - program_sprite_entries: sprite RAM entries, 8 halfwords each (init_sprite_lists).
 - program_coin_chutes: insert_coin's chute entries (coin_chute and its two coin_chute_variant, alone and
   shared), a line each.
-- program_input_test_items: test_mode_input_test_draw's items: 'number' the cell of each analog input's
-  number, 'switch' an input switch (its port, its bit, the cells of its state on monitor A and B), 'end'
-  (FFFF), 'test' the cells of TEST's.
 - program_text_cells: text layer cells (the low half of their address, 31F000 + (row * 64 + column) * 2).
 - program_setting_places: the settings a page's EXIT checks for changes: the low byte of each one's address
   in settings_magic's page (20E600), closed by 0.
@@ -43,7 +40,7 @@ The formats (one dictionary for every module of tools/formats, so their names st
 import struct
 from pathlib import Path
 
-from formats import common, typed
+from formats import common, links, typed
 from formats.program_walk import record_columns, value_text
 
 TEXT_LAYER_CELL = 0xF000
@@ -85,7 +82,16 @@ def _places(base, size, extra):
     return places
 
 
+# Records the C reads at other widths than the structure of symbols.txt with the same bytes: (size, columns). The
+# bookkeeping is halfwords (bookkeeping_copy and bookkeeping_checksum take its 3E as they are): its course records,
+# course_record's 6 bytes, are three there, the model in the low byte of the first
+OWN_RECORDS = {"bookkeeping_course_record": (6, [("model_and_initial", 0, "u16"), ("name_rest", 2, "u16"),
+                                                 ("time", 4, "u16")])}
+
+
 def _place_size(kind):
+    if kind in OWN_RECORDS:
+        return OWN_RECORDS[kind][0]
     return typed.SIZES[kind] if kind in typed.SIZES else typed.element_size(kind)
 
 
@@ -120,7 +126,7 @@ def variables_format(base, description, extra=lambda: ()):
                 items.append((name, _place_size(kind) * count, columns,
                               [[value_text(value, kind) for value in values]], at))
             else:
-                columns = record_columns(kind)
+                columns = OWN_RECORDS[kind][1] if kind in OWN_RECORDS else record_columns(kind)
                 rows = [[value_text(struct.unpack_from("<" + typed.VALUE_TYPES[column_kind], data,
                                                        at + index * _place_size(kind) + offset)[0], column_kind)
                          for _, offset, column_kind in columns] for index in range(count)]
@@ -148,11 +154,12 @@ def variables_format(base, description, extra=lambda: ()):
 
 
 def _bookkeeping_places():
-    """The bookkeeping block's fields (701F00 on), its histogram and its course records."""
+    """The bookkeeping block's fields (701F00 on), its histogram and its course records (halfwords, as all of it:
+    OWN_RECORDS)."""
     columns = record_columns("bookkeeping_block") or []
     places = [(BOOKKEEPING + offset, name, kind, 1) for name, offset, kind in columns if not name.startswith("at_")]
     return places + [(BOOKKEEPING + 0x24, "histogram", "u16", 7),
-                     (BOOKKEEPING + 0x32, "course_record", "backup_course_record", 10)]
+                     (BOOKKEEPING + 0x32, "course_record", "bookkeeping_course_record", 10)]
 
 
 BOOKKEEPING = 0x701F00
@@ -264,6 +271,13 @@ def _chute_columns():
     return size, columns
 
 
+def _chute_link(offset, value, kind):
+    """The link the column at 'offset' of a chute's entry holds as the game keeps it (links.py), or None."""
+    size = typed.element_size("coin_chute_variant")
+    structure, place = ("coin_chute", offset) if offset < 8 else ("coin_chute_variant", (offset - 8) % size)
+    return links.member_text(structure, place, value, typed.SIZES[kind] * 8, None, None)
+
+
 def coin_chutes_to_text(data):
     out = typed.Writer()
     out.comment("insert_coin's chute entries: the switch's bit, the seat's coin sounds, then what the chute does")
@@ -277,7 +291,7 @@ def coin_chutes_to_text(data):
         for name, offset, kind in columns:
             value = struct.unpack_from("<" + typed.VALUE_TYPES[kind], data, index * size + offset)[0]
             named = typed.name_for(value) if kind == "u32" else None
-            cells.append(named or value_text(value, kind))
+            cells.append(_chute_link(offset, value, kind) or named or value_text(value, kind))
         out.row(cells)
     out.raw(data[count * size:])
     return out.text()
@@ -294,51 +308,13 @@ def _cell_comment(cell):
 
 def text_cells_to_text(data):
     out = typed.Writer()
-    out.comment("text layer cells: the low half of each one's address (F000 + (row * 64 + column) * 2)")
+    out.comment("the text layer's cells, by number (row * 64 + column)")
     out.layout("u16")
     count = len(data) // 2
     for index in range(count):
         cell = struct.unpack_from("<H", data, index * 2)[0]
-        out.row([f"0x{cell:04X}"], _cell_comment(cell))
+        out.row([links.array_text("text_layer", cell, 16) or f"0x{cell:04X}"], _cell_comment(cell))
     out.raw(data[count * 2:])
-    return out.text()
-
-
-INPUT_NUMBERS = 6       # test_mode_input_test_draw's analog inputs
-
-
-def input_test_items_to_text(data):
-    out = typed.Writer()
-    out.comment("test_mode_input_test_draw's items: 'number' the cell of each analog input's number; 'switch' PORT BIT")
-    out.comment("CELL_A CELL_B, an input (the I/O port's offset, its bit in decimal, its On/Off cells on monitor A and")
-    out.comment("B); 'end'")
-    out.comment("(FFFF); then 'test' the cells of TEST's state")
-    # (b16: the code walks the items a byte at a time, the cells as their two bytes)
-    out.record("number", 2, [typed.column("cell", "b16")])
-    out.record("switch", 6, [typed.column("port", "u8"), typed.column("bit", "u8"), typed.column("cell_a", "b16"),
-                             typed.column("cell_b", "b16")])
-    out.record("end", 2, [typed.column("end", "b16", fixed=0xFFFF)])
-    out.record("test", 2, [typed.column("cell", "b16")])
-    at = 0
-    for _ in range(INPUT_NUMBERS):
-        if at + 2 > len(data):
-            break
-        cell = struct.unpack_from("<H", data, at)[0]
-        out.row(["number", f"0x{cell:04X}"], _cell_comment(cell))
-        at += 2
-    while at + 2 <= len(data) and struct.unpack_from("<H", data, at)[0] != 0xFFFF and at + 6 <= len(data):
-        port, bit, cell_a, cell_b = struct.unpack_from("<BBHH", data, at)
-        out.row(["switch", f"0x{port:02X}", str(bit), f"0x{cell_a:04X}",
-                 f"0x{cell_b:04X}"], _cell_comment(cell_a))
-        at += 6
-    if data[at:at + 2] == b"\xff\xff":
-        out.row(["end"])
-        at += 2
-        while at + 2 <= len(data) and struct.unpack_from("<H", data, at)[0] >= TEXT_LAYER_CELL:
-            cell = struct.unpack_from("<H", data, at)[0]
-            out.row(["test", f"0x{cell:04X}"], _cell_comment(cell))
-            at += 2
-    out.raw(data[at:])
     return out.text()
 
 
@@ -448,7 +424,7 @@ FORMATS = {
     "program_bookkeeping_defaults": variables_format(
         BOOKKEEPING + 2, "the defaults bookkeeping_reset copies over the bookkeeping (bookkeeping_copy: 3E halfwords to "
         "701F02): bookkeeping_block's fields, the time histogram (games by the stage they ended at: PRE-STAGE, "
-        "STAGE 1-5, COMPLETE), the courses' records (backup_course_record: none with a negative model)",
+        "STAGE 1-5, COMPLETE), the courses' records (course_record's bytes as halfwords: none with a negative model)",
         _bookkeeping_places),
     "program_task_frame": (".txt", task_frame_to_text, typed.from_text),
     "program_register_halfwords": (".txt", register_halfwords_to_text, typed.from_text),
@@ -456,7 +432,6 @@ FORMATS = {
     "program_sprite_control": (".txt", sprite_control_to_text, typed.from_text),
     "program_coin_chutes": (".txt", coin_chutes_to_text, typed.from_text),
     "program_text_cells": (".txt", text_cells_to_text, typed.from_text),
-    "program_input_test_items": (".txt", input_test_items_to_text, typed.from_text),
     "program_setting_places": (".txt", setting_places_to_text, typed.from_text),
     "program_time_digit_steps": (".txt", time_digit_steps_to_text, typed.from_text),
     "program_signature": (".txt", signature_to_text, typed.from_text),

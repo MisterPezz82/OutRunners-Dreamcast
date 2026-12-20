@@ -15,9 +15,11 @@
  */
 #include "console.h"
 #include "console_draw.h"
+#include "console_internal.h"
 
 #include "game.h"
 #include "s32/video.h"
+#include "video/layer.h"
 
 #include <string.h>
 
@@ -49,14 +51,16 @@ static void put_entry(uint32_t sprite, const uint16_t words[8])
    finish_sprite_list chains it on to the next layer) */
 static void link_group(uint32_t first, uint32_t end)
 {
-	const uint16_t head = screen->text_depth_list_head;
+	struct depth_list *const text_layer = &screen->depth_layers[TEXT_DEPTH_LAYER];
+	struct sprite_entry *const last = (struct sprite_entry *)board(end);
+	const uint16_t head = text_layer->head;
 
 	if (head == 0u)
-		screen->text_depth_list_tail = (uint16_t)end;
-	AS32(SPRITE_WORDS(end)[0]) = head;
-	AS32(SPRITE_WORDS(end + HALFWAY_COPY)[0]) = (uint16_t)(head + 0x300u);
-	screen->sprite_list_last = end;
-	screen->text_depth_list_head = (uint16_t)((first >> 4) | 0x8000u);
+		host_of(text_layer)->tail = last;
+	video_sprite_jump(last, head);
+	video_sprite_copy_jump(last + SPRITE_HALFWAY, head);
+	host_of(screen)->sprite_list_last = last;
+	text_layer->head = video_sprite_link((const struct sprite_entry *)board(first));
 	screen->sprite_groups++;
 }
 
@@ -65,11 +69,11 @@ static void link_group(uint32_t first, uint32_t end)
    table's, 0) covers it, from the extra palette (where it is black) */
 static void put_rectangle(int x, int y, int width, int height, bool shadow)
 {
-	const uint32_t first = screen->sprite_list_last + 0x10u;
+	const uint32_t first = SPRITE_LIST_LAST(screen) + 0x10u;
 	const uint32_t size = text_sprite_size | ((uint32_t)screen->sprite_screen_bit << 16);
 	uint16_t words[8] = { 0 };
 
-	if (width <= 0 || height <= 0 || screen->sprite_list_limit <= first + 0x30u)
+	if (width <= 0 || height <= 0 || SPRITE_LIST_LIMIT(screen) <= first + 0x30u)
 		return;
 	words[0] = shadow ? 0x3B0Au : 0x330Au;    /* indirect (13), its table inline (12), a shadow (11), opaque (8),
 	                                             by its top left */
@@ -102,7 +106,7 @@ void console_black(int x, int y, int width, int height)
 
 void console_text(int x, int y, int scale, uint16_t colour, const char *text)
 {
-	const uint32_t first = screen->sprite_list_last + 0x10u;
+	const uint32_t first = SPRITE_LIST_LAST(screen) + 0x10u;
 	const uint32_t size = text_sprite_size | ((uint32_t)screen->sprite_screen_bit << 16);
 	uint32_t sprite = first;
 	uint16_t words[8];
@@ -111,7 +115,7 @@ void console_text(int x, int y, int scale, uint16_t colour, const char *text)
 		return;
 	for (const char *letter = text; *letter; letter++, x += LETTER * scale)
 	{
-		if (screen->sprite_list_limit <= sprite + 0x10u)    /* (room for the group's jump after it) */
+		if (SPRITE_LIST_LIMIT(screen) <= sprite + 0x10u)    /* (room for the group's jump after it) */
 			break;
 		words[0] = (uint16_t)text_sprite_words_0_1;
 		words[1] = (uint16_t)(text_sprite_words_0_1 >> 16);

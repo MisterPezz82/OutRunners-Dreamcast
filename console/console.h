@@ -243,6 +243,7 @@ typedef struct
 	bool all_songs;        /* SOUND's MUSIC BUTTON: ALL SONGS, the radio's MUSIC goes round the songs and the station
 	                          (console_radio_buttons); false, ARCADE: the cabinet's, the car's song and the station */
 	char name[CONSOLE_NAME_LENGTH + 1];    /* the player's, as the network's rooms show it */
+	bool room_code;        /* NETWORK's ROOM CODE (issue 33): a room hosted asks for a code, which its page shows */
 	bool both_radios;      /* OPTIONS > 2P MUSIC: the right seat's radio heard too, as the cabinets' (false: the left one's alone) */
 	bool fps;              /* OPTIONS > FPS: the frames a second at the picture's top right, and in a window's title */
 	int dead_zone;         /* STEERING: DEAD_ZONE_* */
@@ -259,11 +260,11 @@ typedef struct
 
 extern console_window console_window_settings;
 
-/* OPTIONS > SOUND's MUSIC, EFFECTS and VOICE (issue 57, sound_mix.c): a MultiPCM sample's category by its address as
-   the chip has it (for sound_chips_set_categories), and the gains the settings give the sound chips now (for
-   sound_chips_set_gains: 'pcm' of MULTIPCM_CATEGORIES); 5 each, the board's sound to the bit */
-uint8_t console_sample_category(uint32_t address);
-void console_sound_gains(double *fm, int32_t *pcm);
+/* OPTIONS > SOUND's MUSIC, EFFECTS and VOICE (issue 57, sound_mix.c): a sound's category by its number and group of
+   samples (for sound_set_categories), and the gains the settings give each category now (for sound_set_gains:
+   SOUND_CATEGORIES of them); 5 each, the game's sound to the bit */
+uint8_t console_sample_category(unsigned number, unsigned group);
+void console_sound_gains(int32_t *gains);
 
 /* WIDE draws the frames wider (s32_video_set_wide_side): the columns more at each side, or 0 (WIDE off, or
    2 PLAYERS, whose screens are both the board's) */

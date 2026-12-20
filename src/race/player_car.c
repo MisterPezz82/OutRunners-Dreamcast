@@ -3,7 +3,7 @@
  *    Description: the screen's car each frame: its place, the view, the rivals' warning, the crash physics
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -37,14 +37,16 @@ void player_car_update(void)
 	uint32_t overflow = 0;
 	uint8_t crash_hit_sound = 0, dj_message = 0, frame_time = 0, tyre_noise = 0;
 	uint16_t grid_segment = 0, view_height_offset = 0;
-	uint32_t arrival_animation = 0, brake_index = 0, crash_animation = 0, distance_index = 0, draw_distances = 0, goal_stop = 0, grid_list = 0, grid_place = 0, grid_road_place = 0, hit_side = 0, impact = 0, model = 0, other_slide = 0, other_weight = 0, other_x = 0, own_slide = 0, own_speed = 0, own_weight = 0, player_time = 0, road_x = 0, screen_view_default = 0, segment_fraction = 0, segment_length = 0, segment_record = 0, side_gap = 0, speed_difference = 0, speed_loss = 0, start_record = 0;
+	uint32_t arrival_animation = 0, brake_index = 0, crash_animation = 0, distance_index = 0, grid_list = 0, grid_place = 0, grid_road_place = 0, hit_side = 0, impact = 0, model = 0, other_player = 0, other_slide = 0, other_weight = 0, other_x = 0, own_slide = 0, own_speed = 0, own_weight = 0, player_time = 0, road_x = 0, segment_fraction = 0, segment_length = 0, side_gap = 0, speed_difference = 0, speed_loss = 0;
 	const struct crash_entry *crash_entry = NULL;
+	const uint16_t *draw_distances = NULL;
+	const struct goal_stop *goal_stop = NULL;
 	struct object *hit_object = NULL, *object = NULL;
 	struct race *other_record = NULL;
-	struct road_segment *car_segment_record = NULL;
+	struct road_segment *car_segment_record = NULL, *next_segment = NULL, *segment_record = NULL, *start_record = NULL;
+	const struct screen_view_default *screen_view_default = NULL;
 	uint8_t hit_guard = 0;
 	uint16_t timer = 0, timer_2 = 0, timer_3 = 0, timer_4 = 0;
-	uint32_t stage_count_place = 0;
 
 	world->wheel_motor[screen->index] = 0u;
 	player_car_check_place();
@@ -57,48 +59,43 @@ void player_car_update(void)
 		case 0:
 			screen->current_stage = screen->built_stage;
 			draw_distances = screen_view_defaults[0].draw_distances;
-			distance_index = RACE(screen->host_record)->racer_count;
-			screen_view_default = screen_view_defaults_ADDRESS + 0x4u;
+			distance_index = host_of(screen)->host_record->racer_count;
+			screen_view_default = screen_view_defaults;
 			if (game->eeprom.settings.isdn_mode != 0u)
 				distance_index = 0u;
-			screen->draw_distance = DRAW_DISTANCE_LIST(draw_distances)[(int32_t)distance_index];
-			screen->eye_distance = SCREEN_VIEW_DEFAULT(screen_view_default - 0x4u)->eye_distance;
-			screen_view_default += 2u;
-			screen->sprite_origin_x = SCREEN_VIEW_DEFAULT(screen_view_default - 0x6u)->sprite_origin_x;
-			screen_view_default += 2u;
-			screen->sprite_origin_y = SCREEN_VIEW_DEFAULT(screen_view_default - 0x8u)->sprite_origin_y;
-			screen->view_pitch_base = SCREEN_VIEW_DEFAULT(screen_view_default - 0x8u)->view_pitch_bases[player_car->model];
+			screen->draw_distance = draw_distances[(int32_t)distance_index];
+			screen->eye_distance = screen_view_default->eye_distance;
+			screen->sprite_origin_x = screen_view_default->sprite_origin_x;
+			screen->sprite_origin_y = screen_view_default->sprite_origin_y;
+			screen->view_pitch_base = screen_view_default->view_pitch_bases[player_car->model];
 			player_car_set_horizon();
 			current_object->state++;
-			player_car->object = address_of(current_object);
+			host_of(player_car)->object = current_object;
 			player_car_start_course();
-			start_record = address_of(screen) + 0x2000u;
-			player_car->window_record = start_record;
+			start_record = &screen->road_segments[0];
+			host_of(player_car)->window_record = start_record;
 			grid_segment = 0x10u;
 			player_car->window_segment = 0u;
 			grid_place = screen->places[screen->player];
 			grid_list = 0u;
 			if ((screen->demo_flags & 0x100u) == 0u)
 			{
-				grid_list = RACE(screen->host_record)->racer_count;
+				grid_list = host_of(screen)->host_record->racer_count;
 				grid_list = (uint8_t)(grid_list - 1u);
 			}
-			grid_segment += GRID_SEGMENTS(grid_segment_lists[grid_list])[(int32_t)grid_place];
+			grid_segment += grid_segment_lists[grid_list][(int32_t)grid_place];
 			player_car->segment = grid_segment;
 			grid_segment = (uint16_t)(grid_segment * 0x20u);
 			player_car->segment_offset = grid_segment;
-			start_record = LINKED(start_record, (uint16_t)(start_record + grid_segment));
-			grid_road_place = GRID_ROAD_PLACES(grid_road_place_lists[grid_list])[(int32_t)grid_place];
+			start_record = &screen->road_segments[grid_segment / 0x20u];
+			grid_road_place = grid_road_place_lists[grid_list][(int32_t)grid_place];
 			player_car->road_x = (uint16_t)grid_road_place;
 			player_car->segment_remaining = (uint16_t)(grid_road_place >> 16u);
-			current_object->player_car.heading = ROAD_SEGMENT(start_record)->heading;
-			start_record += 2u;
-			current_object->player_car.pitch = ROAD_SEGMENT(start_record - 0x2u)->pitch;
-			start_record += 2u;
-			current_object->player_car.world_x = grid_road_place + ROAD_SEGMENT(start_record - 0x4u)->x;
-			start_record += 4u;
-			current_object->player_car.world_z = ROAD_SEGMENT(start_record - 0x8u)->z;
-			current_object->player_car.world_y = ROAD_SEGMENT(start_record - 0x8u)->y;
+			current_object->player_car.heading = start_record->heading;
+			current_object->player_car.pitch = start_record->pitch;
+			current_object->player_car.world_x = grid_road_place + start_record->x;
+			current_object->player_car.world_z = start_record->z;
+			current_object->player_car.world_y = start_record->y;
 			current_object->palette = player_car_palettes[player_car->model];
 			current_object->player_car.timer = 8u;
 			if ((screen->demo_flags & 0x100u) == 0u)
@@ -112,8 +109,8 @@ void player_car_update(void)
 			player_car_place_on_road();
 			player_car_set_horizon();
 			player_car_extend_course();
-			screen->shown_view = address_of(screen) + 0x600u;
-			player_car_project_road(&r12, &r14);
+			host_of(screen)->shown_view = &screen->views[0];
+			road_projection = player_car_project_road();
 			player_car_load_crash_physics();
 			if (screen->is_host == 0u)
 			{
@@ -122,7 +119,7 @@ void player_car_update(void)
 				player_car_publish();
 				return;
 			}
-			RACE(screen->race)->state.time_left = (game->race_copies[0].master_time_difficulty[0] + 0x28u) * 0x1Eu;
+			host_of(screen)->race->state.time_left = (game->race_copies[0].master_time_difficulty[0] + 0x28u) * 0x1Eu;
 			player_car_start_engine_sound();
 			player_car_animate();
 			player_car_publish();
@@ -141,7 +138,7 @@ void player_car_update(void)
 			player_car->moving = 0xFFu;
 			if ((screen->demo_flags & 0x100u) == 0u)
 			{
-				RACE(screen->race)->state.started = 0xFFu;
+				host_of(screen)->race->state.started = 0xFFu;
 				screen->race_started = 0xFFu;
 			}
 		case 2:
@@ -182,7 +179,7 @@ void player_car_update(void)
 				{
 					if (player_car->speed != 0u)
 					{
-						player_car->race_time = RACE(screen->host_record)->state.race_time;
+						player_car->race_time = host_of(screen)->host_record->state.race_time;
 						player_car_move();
 						return;
 					}
@@ -194,7 +191,7 @@ void player_car_update(void)
 				current_object->player_car.step++;
 				current_object->player_car.timer = 0x3Cu;
 				player_car->race_over = 0xFFu;
-				if (RACE(screen->host_record)->racer_count <= 1u)
+				if (host_of(screen)->host_record->racer_count <= 1u)
 				{
 					object = start_object();
 					object->handler = FUNCTION_game_over_banner_show;
@@ -240,8 +237,7 @@ void player_car_update(void)
 			case 0:
 				current_object->player_car.step++;
 				current_object->player_car.finished = 0xFFu;
-				stage_count_place = screen->race + 0x60u;
-				RACE(stage_count_place - 0x60u)->state.stage_count++;
+				host_of(screen)->race->state.stage_count++;
 				current_object->player_car.stop_position = player_car->segment;
 				player_car_clear_hit();
 				current_object->flags |= 8u;
@@ -254,15 +250,14 @@ void player_car_update(void)
 					player_car_move();
 					return;
 				}
-				RACE(screen->race)->finish_time = player_time;
+				host_of(screen)->race->finish_time = player_time;
 				player_car->race_time = player_time * 0xAu;
-				RACE(screen->race)->state.finished = 0xFFu;
+				host_of(screen)->race->state.finished = 0xFFu;
 				current_object->player_car.step++;
 				goal_stop = goal_stops[screen->places[screen->player]];
-				current_object->player_car.stop_position += GOAL_STOP(goal_stop)->position;
-				goal_stop += 2u;
-				current_object->player_car.stop_x = GOAL_STOP(goal_stop - 0x2u)->x;
-				current_object->player_car.stop_speed = GOAL_STOP(goal_stop - 0x2u)->speed;
+				current_object->player_car.stop_position += goal_stop->position;
+				current_object->player_car.stop_x = goal_stop->x;
+				current_object->player_car.stop_speed = goal_stop->speed;
 				current_object->player_car.stop_wheel = current_object->player_car.wheel;
 				current_object->player_car.stop_gas = current_object->player_car.gas;
 			case 2:
@@ -285,20 +280,20 @@ void player_car_update(void)
 				set_tyre_noise(tyre_noise);
 				if (player_car->speed != 0u)
 				{
-					segment_record = PAGE_ADD(address_of(screen) + 0x2000u, player_car->segment_offset);
-					player_car_drive(&segment_record, &r12, &road_x, &segment_fraction, &segment_length);
+					segment_record = &screen->road_segments[player_car->segment_offset / 0x20u];
+					player_car_drive(segment_record, &segment_record, &next_segment, &road_x, &segment_fraction, &segment_length);
 					player_car->wheel_effect_1 = 2u;
 					player_car->wheel_effect_2 = 2u;
 					player_car->wheel_effect_sides = 3u;
 					player_car->brake_lights = 2u;
-					player_car_place_view(pointer_to(segment_record), r12, road_x, segment_fraction, segment_length);
+					player_car_place_view(segment_record, next_segment, road_x, segment_fraction, segment_length);
 					player_car_move_view();
 					player_car_set_horizon();
 					player_car_publish();
 					player_car_extend_course();
-					player_car_project_road(&r12, &r14);
+					road_projection = player_car_project_road();
 					player_car_engine_sound();
-					animation_advance(0u);
+					animation_advance();
 					return;
 				}
 				current_object->player_car.step++;
@@ -311,45 +306,45 @@ void player_car_update(void)
 				current_object->player_car.timer = timer_4 - 1u;
 				if (timer_4 != 1u)
 				{
-					segment_record = PAGE_ADD(address_of(screen) + 0x2000u, player_car->segment_offset);
-					player_car_drive(&segment_record, &r12, &road_x, &segment_fraction, &segment_length);
-					player_car_place_view(pointer_to(segment_record), r12, road_x, segment_fraction, segment_length);
+					segment_record = &screen->road_segments[player_car->segment_offset / 0x20u];
+					player_car_drive(segment_record, &segment_record, &next_segment, &road_x, &segment_fraction, &segment_length);
+					player_car_place_view(segment_record, next_segment, road_x, segment_fraction, segment_length);
 					player_car_move_view();
 					player_car_set_horizon();
 					player_car_publish();
 					player_car_extend_course();
-					player_car_project_road(&r12, &r14);
+					road_projection = player_car_project_road();
 					player_car_engine_sound();
-					animation_advance(0u);
+					animation_advance();
 					return;
 				}
 				current_object->player_car.step++;
 				screen->flags |= 0x10u;
-				segment_record = PAGE_ADD(address_of(screen) + 0x2000u, player_car->segment_offset);
-				player_car_drive(&segment_record, &r12, &road_x, &segment_fraction, &segment_length);
-				player_car_place_view(pointer_to(segment_record), r12, road_x, segment_fraction, segment_length);
+				segment_record = &screen->road_segments[player_car->segment_offset / 0x20u];
+				player_car_drive(segment_record, &segment_record, &next_segment, &road_x, &segment_fraction, &segment_length);
+				player_car_place_view(segment_record, next_segment, road_x, segment_fraction, segment_length);
 				player_car_move_view();
 				player_car_set_horizon();
 				player_car_publish();
 				player_car_extend_course();
-				player_car_project_road(&r12, &r14);
+				road_projection = player_car_project_road();
 				player_car_engine_sound();
-				animation_advance(0u);
+				animation_advance();
 				return;
 			case 5:
 				current_object->player_car.gas = 0u;
 				current_object->player_car.brake = 0x80u;
 				current_object->player_car.wheel = 0x80u;
-				segment_record = PAGE_ADD(address_of(screen) + 0x2000u, player_car->segment_offset);
-				player_car_drive(&segment_record, &r12, &road_x, &segment_fraction, &segment_length);
-				player_car_place_view(pointer_to(segment_record), r12, road_x, segment_fraction, segment_length);
+				segment_record = &screen->road_segments[player_car->segment_offset / 0x20u];
+				player_car_drive(segment_record, &segment_record, &next_segment, &road_x, &segment_fraction, &segment_length);
+				player_car_place_view(segment_record, next_segment, road_x, segment_fraction, segment_length);
 				player_car_move_view();
 				player_car_set_horizon();
 				player_car_publish();
 				player_car_extend_course();
-				player_car_project_road(&r12, &r14);
+				road_projection = player_car_project_road();
 				player_car_engine_sound();
-				animation_advance(0u);
+				animation_advance();
 				return;
 			}
 			break;
@@ -371,7 +366,7 @@ void player_car_update(void)
 	player_car_check_car_hits();
 	if ((current_object->flags & 4u) == 0u)
 	{
-		player_car->race_time = RACE(screen->host_record)->state.race_time;
+		player_car->race_time = host_of(screen)->host_record->state.race_time;
 		player_car_move();
 		return;
 	}
@@ -380,11 +375,11 @@ void player_car_update(void)
 	case 3:
 		current_object->flags &= 0xFBu;
 		player_car->slowed_frames = 0xFu;
-		player_car->race_time = RACE(screen->host_record)->state.race_time;
+		player_car->race_time = host_of(screen)->host_record->state.race_time;
 		player_car_move();
 		return;
 	case 0:
-		crash_entry = rom_pointer(player_car->crash_table);
+		crash_entry = host_of(player_car)->crash_table;
 		impact = current_object->player_car.impact_speed;
 		if (impact >= 0xFFFFu)
 			impact = 0xFFFFu;
@@ -392,7 +387,7 @@ void player_car_update(void)
 		impact = (impact >> 7) + crash_place_offsets[screen->places[screen->player]];
 		if (impact >= 0x1F0u)
 			impact = 0x1F0u;
-		crash_entry = rom_pointer(address_of(crash_entry) + (impact & ~0xFE0Fu));
+		crash_entry += (impact & ~0xFE0Fu) / 0x10u;
 		current_object->player_car.speed_change = (int32_t)(speed_loss * crash_entry->speed_factor) >> 8;
 		hit_side = (uint16_t)player_car->road_x;
 		hit_side = hit_side >> 15;
@@ -410,7 +405,7 @@ void player_car_update(void)
 		view_height_offset = player_car_view_height();
 		crash_animation = (uint16_t)(crash_animation + view_height_offset);
 		current_object->animation = crash_animation;
-		frame_time = SPRITE_ANIMATION(sprite_animations[crash_animation])->frame_time;
+		frame_time = sprite_animations[crash_animation]->frame_time;
 		current_object->frame_time = frame_time;
 		current_object->frame_countdown = frame_time;
 		current_object->frame = 0u;
@@ -418,8 +413,8 @@ void player_car_update(void)
 		player_car_crash_step();
 		return;
 	case 1:
-		hit_object = pointer_to(LINKED(address_of(screen), current_object->player_car.hit_other));
-		car_segment_record = pointer_to(PAGE_ADD(address_of(screen) + 0x2000u, player_car->segment_offset));
+		hit_object = host_of(current_object)->player_car.hit_other;
+		car_segment_record = &screen->road_segments[player_car->segment_offset / 0x20u];
 		own_speed = current_object->player_car.speed;
 		impact = (uint32_t)(uint16_t)hit_object->traffic.speed << 8;
 		other_weight = hit_object->traffic.weight;
@@ -429,8 +424,8 @@ void player_car_update(void)
 		other_slide = hit_object->traffic.sideways_speed * 2u;
 		break;
 	case 2:
-		other_record = pointer_to(current_object->player_car.hit_other);
-		other_record = pointer_to(RACE_COPY_1 + (uint16_t)(address_of(other_record) << 7));
+		other_player = current_object->player_car.hit_player;
+		other_record = &game->race_copies[other_player];
 		side_gap = player_car->road_x;
 		other_x = other_record->state.road_x;
 		own_slide = current_object->player_car.sideways_speed;
@@ -443,7 +438,7 @@ void player_car_update(void)
 		break;
 	}
 	own_weight = car_weights[player_car->model];
-	crash_entry = rom_pointer(player_car->crash_table);
+	crash_entry = host_of(player_car)->crash_table;
 	impact -= own_speed;
 	speed_difference = impact;
 	if ((int32_t)impact < 0)
@@ -451,7 +446,7 @@ void player_car_update(void)
 	impact = divide_s32((impact >> 8) * other_weight, own_weight) + crash_place_offsets[screen->places[screen->player]];
 	if (impact >= 0x1F0u)
 		impact = 0x1F0u;
-	crash_entry = rom_pointer(address_of(crash_entry) + (impact & ~0xFE0Fu));
+	crash_entry += (impact & ~0xFE0Fu) / 0x10u;
 	current_object->player_car.speed_change = (int32_t)(((int32_t)(speed_difference * crash_entry->car_speed_factor) >> 8) * other_weight) >> 8;
 	side_gap = side_gap - other_x + ((other_slide - own_slide) << 1);
 	hit_side = (0u - side_gap) >> 31;
@@ -471,7 +466,7 @@ void player_car_update(void)
 	view_height_offset = player_car_view_height();
 	crash_animation = (uint16_t)(crash_animation + view_height_offset);
 	current_object->animation = crash_animation;
-	frame_time = SPRITE_ANIMATION(sprite_animations[crash_animation])->frame_time;
+	frame_time = sprite_animations[crash_animation]->frame_time;
 	current_object->frame_time = frame_time;
 	current_object->frame_countdown = frame_time;
 	current_object->frame = 0u;
@@ -484,18 +479,19 @@ void player_car_update(void)
    player_car_engine_sound and player_car_animate; no wheel effects while it crashes (state 5). */
 void player_car_move(void)
 {
-	uint32_t road_x = 0, segment_fraction = 0, segment_length = 0, segment_record = 0;
+	uint32_t road_x = 0, segment_fraction = 0, segment_length = 0;
+	struct road_segment *next_segment = NULL, *segment_record = NULL;
 
-	segment_record = PAGE_ADD(address_of(screen) + 0x2000u, player_car->segment_offset);
-	player_car_drive(&segment_record, &r12, &road_x, &segment_fraction, &segment_length);
-	player_car_place_view(pointer_to(segment_record), r12, road_x, segment_fraction, segment_length);
+	segment_record = &screen->road_segments[player_car->segment_offset / 0x20u];
+	player_car_drive(segment_record, &segment_record, &next_segment, &road_x, &segment_fraction, &segment_length);
+	player_car_place_view(segment_record, next_segment, road_x, segment_fraction, segment_length);
 	if (current_object->state == 5u)
 		player_car->wheel_effect_sides = 0u;
 	player_car_move_view();
 	player_car_set_horizon();
 	player_car_publish();
 	player_car_extend_course();
-	player_car_project_road(&r12, &r14);
+	road_projection = player_car_project_road();
 	player_car_engine_sound();
 	player_car_animate();
 }
@@ -570,15 +566,15 @@ void player_car_steer_to_stop(void)
    itself in the demo), screen leader_window_segment and leader_stage the leader's race window_segment
    and stage. When its place (screen 320 + player, kept in place) changes during the race: sound 37 when
    the car it passed or that passed it is within 160 across, else 3A. While first, blinks one of the
-   screen's lamps (the count, period and timer bytes C9-CB of its entry at checkpoint_lamp). */
+   screen's lamps (the blinks, period and timer of its record of leader_lamps). */
 void player_car_check_place(void)
 {
 	uint32_t zero = 0, carry = 0;
 	uint8_t sound = 0;
 	uint16_t distance_across = 0;
-	uint32_t ahead_player = 0, behind_place = 0, behind_player = 0, last_place = 0, last_player = 0, leader_player = 0, place = 0, race = 0;
+	uint32_t ahead_player = 0, behind_place = 0, behind_player = 0, last_place = 0, last_player = 0, leader_player = 0, place = 0, seat = 0;
 	struct race *leader_race = NULL, *passed_race = NULL;
-	struct screen_lamps *lamp = NULL;
+	uint8_t *race = NULL;
 	uint8_t old_place = 0;
 
 	if ((screen->demo_flags & 0x100u) != 0u)
@@ -591,30 +587,30 @@ void player_car_check_place(void)
 		screen->last_player = last_player;
 		screen->ahead_player = ahead_player;
 		screen->behind_player = behind_player;
-		leader_race = pointer_to(race_copy_offsets[leader_player] + GAME_VARIABLES);
-		screen->leader_record = address_of(leader_race);
-		screen->last_record = race_copy_offsets[last_player] + GAME_VARIABLES;
-		screen->ahead_record = race_copy_offsets[ahead_player] + GAME_VARIABLES;
-		screen->behind_record = race_copy_offsets[behind_player] + GAME_VARIABLES;
+		leader_race = &game->race_copies[leader_player];
+		host_of(screen)->leader_record = leader_race;
+		host_of(screen)->last_record = &game->race_copies[last_player];
+		host_of(screen)->ahead_record = &game->race_copies[ahead_player];
+		host_of(screen)->behind_record = &game->race_copies[behind_player];
 		screen->progress.leader_window_segment = leader_race->state.window_segment;
 		screen->progress.leader_stage = leader_race->state.stage;
 		return;
 	}
-	race = screen->host_record + 0x1Fu;
-	last_place = RACE(race - 0x1Fu)->racer_count;
+	race = &host_of(screen)->host_record->racer_count;
+	last_place = race[0];
 	last_place = (uint8_t)(last_place - 1u);
 	race++;
-	last_player = RACE_ORDER_PLAYERS(race)[(int32_t)last_place];
-	leader_player = RACE_ORDER_PLAYERS(race)[0];
+	last_player = race[(int32_t)last_place];
+	leader_player = race[0];
 	place = screen->places[screen->player];
 	if (place == 0u)
 	{
-		lamp = pointer_to(GAME_VARIABLES + screen->index * 4u);
-		if (lamp->leader_blinks == 0u)
+		seat = screen->index;
+		if (game->leader_lamps[seat].blinks == 0u)
 		{
-			lamp->leader_blinks = 2u;
-			lamp->leader_period = 0x10u;
-			lamp->leader_timer = 0x10u;
+			game->leader_lamps[seat].blinks = 2u;
+			game->leader_lamps[seat].period = 0x10u;
+			game->leader_lamps[seat].timer = 0x10u;
 		}
 	}
 	old_place = current_object->player_car.place;
@@ -623,10 +619,10 @@ void player_car_check_place(void)
 	if (place != old_place)
 	{
 		current_object->player_car.place = place;
-		passed_race = pointer_to(screen->behind_record);
+		passed_race = host_of(screen)->behind_record;
 		if (carry | zero)
-			passed_race = pointer_to(screen->ahead_record);
-		distance_across = (uint16_t)(passed_race->state.road_x - RACE(screen->race_copy)->state.road_x);
+			passed_race = host_of(screen)->ahead_record;
+		distance_across = (uint16_t)(passed_race->state.road_x - host_of(screen)->race_copy->state.road_x);
 		sound = 0x3Au;
 		if ((int16_t)distance_across < 0x160 && (int16_t)distance_across > -0x160)
 			sound = 0x37u;
@@ -638,17 +634,17 @@ void player_car_check_place(void)
 		place = (uint8_t)(place - 1u);
 	if (behind_place != last_place)
 		behind_place = (uint8_t)(behind_place + 1u);
-	ahead_player = RACE_ORDER_PLAYERS(race)[(int32_t)place];
-	behind_player = RACE_ORDER_PLAYERS(race)[(int32_t)behind_place];
+	ahead_player = race[(int32_t)place];
+	behind_player = race[(int32_t)behind_place];
 	screen->leader_player = leader_player;
 	screen->last_player = last_player;
 	screen->ahead_player = ahead_player;
 	screen->behind_player = behind_player;
-	leader_race = pointer_to(race_copy_offsets[leader_player] + GAME_VARIABLES);
-	screen->leader_record = address_of(leader_race);
-	screen->last_record = race_copy_offsets[last_player] + GAME_VARIABLES;
-	screen->ahead_record = race_copy_offsets[ahead_player] + GAME_VARIABLES;
-	screen->behind_record = race_copy_offsets[behind_player] + GAME_VARIABLES;
+	leader_race = &game->race_copies[leader_player];
+	host_of(screen)->leader_record = leader_race;
+	host_of(screen)->last_record = &game->race_copies[last_player];
+	host_of(screen)->ahead_record = &game->race_copies[ahead_player];
+	host_of(screen)->behind_record = &game->race_copies[behind_player];
 	screen->progress.leader_window_segment = leader_race->state.window_segment;
 	screen->progress.leader_stage = leader_race->state.stage;
 }
@@ -659,14 +655,14 @@ void player_car_check_place(void)
    position, animation, palette, frame, wheel effects, speed, sideways speed, flags, segments, place
    across the road and bounce into its race record (race published set), from which race_car draws it on
    both screens. Not in ISDN mode (isdn_mode), which reads them back instead. */
-struct view *player_car_publish(void)
+void player_car_publish(void)
 {
 	uint32_t view_ring_slot = 0, view_slot = 0;
 	struct race *race = NULL, *race_copy = NULL;
 	struct view *shown_view = NULL, *view = NULL;
 
-	race = pointer_to(screen->race);
-	race_copy = pointer_to(screen->race_copy);
+	race = host_of(screen)->race;
+	race_copy = host_of(screen)->race_copy;
 	if (game->eeprom.settings.isdn_mode == 0u)
 	{
 		view_ring_slot = screen->view_ring_slot;
@@ -674,16 +670,16 @@ struct view *player_car_publish(void)
 		view_ring_slot = view_ring_slot & 7u;
 		screen->view_ring_slot = view_ring_slot;
 		race->state.view_slot = view_ring_slot;
-		view = pointer_to(address_of(screen) + 0x600u + (uint16_t)(view_ring_slot << 5));
+		view = &screen->views[(uint16_t)(view_ring_slot << 5) / 0x20u];
 		view_slot = race_copy->state.view_slot;
-		shown_view = pointer_to(address_of(screen) + 0x600u + (uint16_t)(view_slot << 5));
-		screen->shown_view = address_of(shown_view);
+		shown_view = &screen->views[(uint16_t)(view_slot << 5) / 0x20u];
+		host_of(screen)->shown_view = shown_view;
 	}
 	else
 	{
 		view = &screen->views[0];
 		shown_view = view;
-		screen->shown_view = address_of(shown_view);
+		host_of(screen)->shown_view = shown_view;
 	}
 	view->x = player_car->view_x;
 	player_car->view_x = shown_view->x;
@@ -722,7 +718,6 @@ struct view *player_car_publish(void)
 		race->state.bounce_height = (uint16_t)current_object->player_car.bounce_height;
 		race->state.published = 0xFFu;
 	}
-	return view;
 }
 
 /* Clears what the screen's car hands on to the race record (player_car_publish's), for the ranking
@@ -733,21 +728,21 @@ struct view *player_car_publish(void)
    window_offset, segment_remaining, the horizon (screen horizon_line), and the halfword at C8 of
    current_object (player_car_publish's bounce_height) with race bounce_height; from the ranking
    current_object is what run_objects left in it, not the car. */
-struct view *clear_published_car(void)
+void clear_published_car(void)
 {
 	uint32_t view_ring_slot = 0;
 	struct race *race = NULL;
 	struct view *view = NULL;
 
-	race = pointer_to(screen->race);
+	race = host_of(screen)->race;
 	race->state.published = 0u;
 	view_ring_slot = screen->view_ring_slot;
 	view_ring_slot = (uint8_t)(view_ring_slot + 1u);
 	view_ring_slot = view_ring_slot & 7u;
 	screen->view_ring_slot = view_ring_slot;
 	race->state.view_slot = view_ring_slot;
-	view = pointer_to(address_of(screen) + 0x600u + (uint16_t)(view_ring_slot << 5));
-	screen->shown_view = address_of(view);
+	view = &screen->views[(uint16_t)(view_ring_slot << 5) / 0x20u];
+	host_of(screen)->shown_view = view;
 	player_car->view_x = 0;
 	view->x = 0u;
 	player_car->view_y = 0;
@@ -782,7 +777,6 @@ struct view *clear_published_car(void)
 	view->horizon_line = 0u;
 	current_object->player_car.bounce_height &= 0xFFFF0000u;
 	race->state.bounce_height = 0;
-	return view;
 }
 
 /* Works out the horizon's line on the screen (screen horizon_line) from the view's tilt: the nod (car
@@ -807,17 +801,18 @@ void player_car_set_horizon(void)
    place, its world position (player_car_world_position) and the view behind it (player_car_place_view). */
 void player_car_place_on_road(void)
 {
-	uint32_t next_segment = 0, road_x = 0, segment_fraction = 0, segment_length = 0, segment_record = 0;
+	uint32_t road_x = 0, segment_fraction = 0, segment_length = 0;
+	struct road_segment *next_segment = NULL, *segment_record = NULL;
 
 	player_car->segment_fraction = 0u;
 	player_car->road_x = (uint16_t)current_object->player_car.world_x;
-	segment_record = PAGE_ADD(address_of(screen) + 0x2000u, player_car->segment_offset);
+	segment_record = &screen->road_segments[player_car->segment_offset / 0x20u];
 	road_x = (uint16_t)player_car->road_x;
 	segment_length = 0x80u;
 	segment_fraction = player_car->segment_fraction;
-	next_segment = (segment_record + 0x20u) & ~0x5000u;
-	player_car_world_position(pointer_to(segment_record), pointer_to(next_segment), road_x, segment_fraction, segment_length);
-	player_car_place_view(pointer_to(segment_record), next_segment, road_x, segment_fraction, segment_length);
+	next_segment = &screen->road_segments[(segment_record - screen->road_segments + 1) & 0x7Fu];
+	player_car_world_position(segment_record, next_segment, road_x, segment_fraction, segment_length);
+	player_car_place_view(segment_record, next_segment, road_x, segment_fraction, segment_length);
 }
 
 /* Ends what a hit was doing to the car: no sideways_push, speed_change, bounce, no hit pending (flags
@@ -849,7 +844,7 @@ void player_car_animate(void)
 	model_then_animation = player_car->model;
 	if ((current_object->flags & 4u) != 0u)
 	{
-		animation_advance(0u);
+		animation_advance();
 		return;
 	}
 	if (player_car->skidding != 0u)
@@ -860,25 +855,25 @@ void player_car_animate(void)
 		{
 			if ((int8_t)slide > 0)
 				slide = (uint8_t)(0u - slide);
-			model_then_animation = player_car_skid_animations_wheel_low[(model_then_animation & ~0xFFu) | (uint8_t)(model_then_animation + (0u - slide))];
+			model_then_animation = player_car_skid_animations_wheel_low[model_then_animation + (uint8_t)(0u - slide)];
 		}
 		else
 		{
 			if ((int8_t)slide < 0)
 				slide = (uint8_t)(0u - slide);
-			model_then_animation = player_car_skid_animations_wheel_high[(model_then_animation & ~0xFFu) | (uint8_t)(model_then_animation + slide)];
+			model_then_animation = player_car_skid_animations_wheel_high[model_then_animation + (uint8_t)slide];
 		}
 		view_height = player_car_view_height();
 		model_then_animation = (uint16_t)(model_then_animation + view_height);
 		if (current_object->animation != model_then_animation)
 		{
 			current_object->animation = model_then_animation;
-			frame_time = SPRITE_ANIMATION(sprite_animations[model_then_animation])->frame_time;
+			frame_time = sprite_animations[model_then_animation]->frame_time;
 			current_object->frame_time = frame_time;
 			current_object->frame_countdown = frame_time;
 			current_object->frame = 0u;
 		}
-		animation_advance(0u);
+		animation_advance();
 		return;
 	}
 	if (current_object->player_car.acceleration <= 0 || player_car->wheel_slip == 0u)
@@ -892,12 +887,12 @@ void player_car_animate(void)
 	if (current_object->animation != model_then_animation)
 	{
 		current_object->animation = model_then_animation;
-		frame_time = SPRITE_ANIMATION(sprite_animations[model_then_animation])->frame_time;
+		frame_time = sprite_animations[model_then_animation]->frame_time;
 		current_object->frame_time = frame_time;
 		current_object->frame_countdown = frame_time;
 		current_object->frame = 0u;
 	}
-	animation_advance(0u);
+	animation_advance();
 }
 
 /* The car's body as it steers: the model's animation (player_car_steer_animations) in the row of the
@@ -937,7 +932,7 @@ uint16_t player_car_view_height(void)
 
 	view_height = 0u;
 	highest = 5u;
-	pitch_over_road = ((player_car->view_pitch - 0xB0u) << 4) - ((uint32_t)RACE(screen->race_copy)->state.segment_pitch << 4);
+	pitch_over_road = ((player_car->view_pitch - 0xB0u) << 4) - ((uint32_t)host_of(screen)->race_copy->state.segment_pitch << 4);
 	tilt = pitch_over_road;
 	if ((int16_t)pitch_over_road >= 0)
 	{
@@ -1183,16 +1178,14 @@ void player_car_check_rivals(void)
 	uint32_t gap = 0, position = 0, speed = 0, speed_gap = 0;
 	struct race *ahead_race = NULL, *race = NULL, *race_2 = NULL;
 
-	race = pointer_to(screen->race_copy);
-	ahead_race = pointer_to(screen->ahead_record);
-	race_2 = pointer_to(screen->behind_record);
-	position = (race->state.segment_fraction | ((uint32_t)race->state.segment << 16u));
+	race = host_of(screen)->race_copy;
+	ahead_race = host_of(screen)->ahead_record;
+	race_2 = host_of(screen)->behind_record;
 	speed = race->state.speed;
-	position = (position & ~0xFFFFu) | (uint16_t)(position << 9);
-	if (address_of(ahead_race) != address_of(race))
+	position = ((uint32_t)race->state.segment << 16) | (uint16_t)((uint32_t)race->state.segment_fraction << 9);
+	if (ahead_race != race)
 	{
-		gap = (ahead_race->state.segment_fraction | ((uint32_t)ahead_race->state.segment << 16u));
-		gap = ((gap & ~0xFFFFu) | (uint16_t)(gap << 9)) - position;
+		gap = (((uint32_t)ahead_race->state.segment << 16) | (uint16_t)((uint32_t)ahead_race->state.segment_fraction << 9)) - position;
 		speed_gap = ahead_race->state.speed - speed;
 		if (current_object->player_car.rival_near == 0u)
 		{
@@ -1236,7 +1229,7 @@ void player_car_check_rivals(void)
 			}
 		}
 	}
-	if (address_of(race_2) == address_of(race))
+	if (race_2 == race)
 	{
 		if (current_object->player_car.rival_hold == 0u)
 		{
@@ -1246,8 +1239,7 @@ void player_car_check_rivals(void)
 		current_object->player_car.rival_hold--;
 		return;
 	}
-	gap = (race_2->state.segment_fraction | ((uint32_t)race_2->state.segment << 16u));
-	gap = ((gap & ~0xFFFFu) | (uint16_t)(gap << 9)) - position;
+	gap = (((uint32_t)race_2->state.segment << 16) | (uint16_t)((uint32_t)race_2->state.segment_fraction << 9)) - position;
 	speed_gap = race_2->state.speed - speed;
 	if (current_object->player_car.rival_near == 0u)
 	{
@@ -1286,8 +1278,8 @@ void player_car_check_rivals(void)
    the rival_alarm, then it ends. */
 void rival_warning_update(void)
 {
-	uint32_t text = 0;
 	struct object *object = NULL;
+	const struct sprite_text_record *text = NULL;
 	uint8_t off_frames = 0, on_frames = 0, blinks = 0;
 
 	switch (current_object->state)
@@ -1315,8 +1307,8 @@ void rival_warning_update(void)
 	current_object->rival_warning.frames = on_frames - 1u;
 	if (on_frames != 1u)
 	{
-		text = rival_warning_text_ADDRESS;
-		draw_text(rom_pointer(text));
+		text = rival_warning_text;
+		draw_text(text->x, text->y, text->attribute, text->characters);
 		return;
 	}
 	blinks = current_object->rival_warning.blinks;
@@ -1372,12 +1364,12 @@ void player_car_load_crash_physics(void)
 {
 	const struct crash_physics *crash_physics = NULL;
 
-	crash_physics = rom_pointer(car_crash_physics[player_car->model]);
+	crash_physics = car_crash_physics[player_car->model];
 	player_car->bounce_damping = crash_physics->bounce_damping;
 	player_car->speed_change_decay = crash_physics->speed_change_decay;
 	player_car->push_decay = crash_physics->push_decay;
 	player_car->gravity = crash_physics->gravity;
-	player_car->crash_table = address_of(&crash_physics->gravity) + 2u;
+	host_of(player_car)->crash_table = crash_physics->crash_entries;
 }
 
 /* The crash playing out, each frame of player_car_update's state 5 and the frame a hit starts it: at the
@@ -1403,7 +1395,7 @@ void player_car_crash_step(void)
 		current_object->player_car.bounce_height = 0;
 		current_object->player_car.speed_change = 0;
 		current_object->player_car.gas = 0u;
-		player_car->race_time = RACE(screen->host_record)->state.race_time;
+		player_car->race_time = host_of(screen)->host_record->state.race_time;
 		player_car_move();
 		return;
 	}
@@ -1431,7 +1423,7 @@ void player_car_crash_step(void)
 		current_object->player_car.bounce_height = 0;
 		current_object->player_car.speed_change = 0;
 		current_object->player_car.gas = 0u;
-		player_car->race_time = RACE(screen->host_record)->state.race_time;
+		player_car->race_time = host_of(screen)->host_record->state.race_time;
 		player_car_move();
 		return;
 	}
@@ -1457,6 +1449,6 @@ void player_car_crash_step(void)
 	}
 	current_object->player_car.bounce_speed = new_bounce_speed;
 	current_object->player_car.bounce_height = new_height;
-	player_car->race_time = RACE(screen->host_record)->state.race_time;
+	player_car->race_time = host_of(screen)->host_record->state.race_time;
 	player_car_move();
 }

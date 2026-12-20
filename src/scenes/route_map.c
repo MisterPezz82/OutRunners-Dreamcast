@@ -3,7 +3,7 @@
  *    Description: the route map after the race: the car, the signs, the landmarks, the legs of the route, the stage results and the GAME OVER banner
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    25-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -43,74 +43,65 @@
 void CONSOLE_ORIGINAL(route_map_update)(void)
 {
 	uint8_t dj_message = 0, landmark_index = 0, leg_number = 0;
-	uint32_t background_setup = 0, branch_road_length = 0, colour_block = 0, landmarks_left = 0, leg_distance = 0, legs_left = 0, lengths_place = 0, route_branches = 0, route_map_registers = 0, setup_base = 0, stage_length = 0, stage_lengths = 0;
+	uint32_t branch_road_length = 0, landmarks_left = 0, leg_distance = 0, legs_left = 0, route_branches = 0, setup_base = 0, stage_length = 0, stage_lengths = 0;
+	const struct background_setup *background_setup = NULL;
 	struct object *object = NULL;
+	const struct palette_block *colour_block = NULL;
+	const struct route_map_registers *route_map_registers = NULL;
+	struct screen *lengths_place = NULL;
+	uint16_t *zoom_x_address = NULL, *zoom_y_address = NULL, *scroll_x_address = NULL, *scroll_x_address_2 = NULL, *scroll_x_address_3 = NULL, *scroll_x_address_4 = NULL, *scroll_y_address = NULL, *scroll_x_address_5 = NULL, *scroll_y_address_2 = NULL, *scroll_x_address_6 = NULL, *scroll_x_address_7 = NULL, *scroll_x_address_8 = NULL, *scroll_x_address_9 = NULL, *scroll_x_address_10 = NULL, *scroll_y_address_3 = NULL, *scroll_x_address_11 = NULL, *scroll_y_address_4 = NULL, *scroll_x_address_12 = NULL, *scroll_y_address_5 = NULL, *zoom_x_address_2 = NULL, *zoom_y_address_2 = NULL, *scroll_x_address_13 = NULL, *scroll_y_address_6 = NULL, *second_scroll_x_address = NULL, *second_scroll_y_address = NULL;
 	uint8_t timer = 0, timer_2 = 0, start_leg_frames = 0, turn_leg_frames = 0, approach_leg_frames = 0, branch_leg_frames = 0, stage_leg_frames = 0, timer_3 = 0, timer_4 = 0, timer_5 = 0;
-	uint32_t zoom_x_address = 0, zoom_y_address = 0, page_select_long = 0, scroll_x_address = 0, scroll_x_address_2 = 0, scroll_x_address_3 = 0, scroll_x_address_4 = 0, scroll_y_address = 0, scroll_x_address_5 = 0, scroll_y_address_2 = 0, scroll_x_address_6 = 0, scroll_x_address_7 = 0, scroll_x_address_8 = 0, page_select_long_2 = 0, scroll_x_address_9 = 0, scroll_x_address_10 = 0, scroll_y_address_3 = 0, scroll_x_address_11 = 0, scroll_y_address_4 = 0, scroll_x_address_12 = 0, scroll_y_address_5 = 0, zoom_x_address_2 = 0, zoom_y_address_2 = 0, scroll_x_address_13 = 0, scroll_y_address_6 = 0, page_select_long_3 = 0, second_scroll_x_address = 0, second_scroll_y_address = 0;
+	uint32_t pages_address_long = 0, pages_address_long_2 = 0, second_pages_address_long = 0;
 
-	if ((screen->lcd_scroll | screen->lcd_scroll_request) == 0u)
-		screen->lcd_scroll_request = thank_you_lcd_text_ADDRESS;
+	if (host_of(screen)->lcd_scroll == NULL && screen->lcd_scroll_spaces == 0u && host_of(screen)->lcd_scroll_request == NULL)
+		host_of(screen)->lcd_scroll_request = thank_you_lcd_text;
 	for (;;)
 	{
 		switch (current_object->state)
 		{
 		case 0:
 			screen->route_map_signals = 0u;
-			route_map_registers = route_map_register_sets_ADDRESS + ((uint32_t)screen->index << 4) * 4u;
-			current_object->route_map.pages_address = ROUTE_MAP_REGISTERS(route_map_registers)->pages_address;
-			route_map_registers += 4u;
-			current_object->route_map.scroll_x_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x4u)->scroll_x_address;
-			route_map_registers += 4u;
-			current_object->route_map.scroll_y_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x8u)->scroll_y_address;
-			route_map_registers += 4u;
-			current_object->route_map.zoom_x_address = ROUTE_MAP_REGISTERS(route_map_registers - 0xCu)->zoom_x_address;
-			route_map_registers += 4u;
-			current_object->route_map.zoom_y_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x10u)->zoom_y_address;
-			route_map_registers += 4u;
-			current_object->route_map.zoom_center_x_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x14u)->zoom_center_x_address;
-			route_map_registers += 4u;
-			current_object->route_map.zoom_center_y_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x18u)->zoom_center_y_address;
-			route_map_registers += 4u;
-			current_object->route_map.register_scroll_x_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x1Cu)->register_scroll_x_address;
-			route_map_registers += 4u;
-			current_object->route_map.register_scroll_y_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x20u)->register_scroll_y_address;
-			route_map_registers += 4u;
-			current_object->route_map.tile_bank_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x24u)->tile_bank_address;
-			route_map_registers += 4u;
-			current_object->route_map.second_pages_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x28u)->second_pages_address;
-			route_map_registers += 4u;
-			current_object->route_map.second_scroll_x_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x2Cu)->second_scroll_x_address;
-			route_map_registers += 4u;
-			current_object->route_map.second_scroll_y_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x30u)->second_scroll_y_address;
-			route_map_registers += 4u;
-			current_object->route_map.second_register_scroll_x_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x34u)->second_register_scroll_x_address;
-			route_map_registers += 4u;
-			current_object->route_map.second_register_scroll_y_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x38u)->second_register_scroll_y_address;
-			current_object->route_map.second_tile_bank_address = ROUTE_MAP_REGISTERS(route_map_registers - 0x38u)->second_tile_bank_address;
+			route_map_registers = &route_map_register_sets[screen->index];
+			host_of(current_object)->route_map.pages_address = route_map_registers->pages_address;
+			host_of(current_object)->route_map.scroll_x_address = route_map_registers->scroll_x_address;
+			host_of(current_object)->route_map.scroll_y_address = route_map_registers->scroll_y_address;
+			host_of(current_object)->route_map.zoom_x_address = route_map_registers->zoom_x_address;
+			host_of(current_object)->route_map.zoom_y_address = route_map_registers->zoom_y_address;
+			host_of(current_object)->route_map.zoom_center_x_address = route_map_registers->zoom_center_x_address;
+			host_of(current_object)->route_map.zoom_center_y_address = route_map_registers->zoom_center_y_address;
+			host_of(current_object)->route_map.register_scroll_x_address = route_map_registers->register_scroll_x_address;
+			host_of(current_object)->route_map.register_scroll_y_address = route_map_registers->register_scroll_y_address;
+			host_of(current_object)->route_map.tile_bank_address = route_map_registers->tile_bank_address;
+			host_of(current_object)->route_map.second_pages_address = route_map_registers->second_pages_address;
+			host_of(current_object)->route_map.second_scroll_x_address = route_map_registers->second_scroll_x_address;
+			host_of(current_object)->route_map.second_scroll_y_address = route_map_registers->second_scroll_y_address;
+			host_of(current_object)->route_map.second_register_scroll_x_address = route_map_registers->second_register_scroll_x_address;
+			host_of(current_object)->route_map.second_register_scroll_y_address = route_map_registers->second_register_scroll_y_address;
+			host_of(current_object)->route_map.second_tile_bank_address = route_map_registers->second_tile_bank_address;
 			setup_base = screen->index * 5u * 2u;
 			route_branches = screen->progress.route_branches[0];
 			current_object->route_map.first_branch = route_branches;
-			background_setup = route_map_backgrounds_ADDRESS + (setup_base + route_branches * 5u) * 4u;
-			set_up_background(rom_pointer(background_setup));
+			background_setup = &route_map_backgrounds[(setup_base + route_branches * 5u) / 5u];
+			set_up_background(background_setup);
 			colour_block = route_map_background_palette;
 			queue_palette(colour_block);
 			current_object->state++;
 			return;
 		case 1:
 			current_object->route_map.sea_colour_address = route_map_sea_colour_addresses[screen->index];
-			io_write16(current_object->route_map.sea_colour_address, 0u);
-			VIDEO_REGISTER_WORDS(current_object->route_map.zoom_x_address)[0] = 0x200u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.zoom_y_address)[0] = 0x200u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.zoom_center_x_address)[0] = 0xA0u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.zoom_center_y_address)[0] = 0x70u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0] = 0x180u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.scroll_y_address)[0] = 0x70u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.register_scroll_x_address)[0] = 0x8C00u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.register_scroll_y_address)[0] = 0x70u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.second_scroll_x_address)[0] = 0xF8u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.second_scroll_y_address)[0] = 0u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.second_register_scroll_x_address)[0] = 0xF8u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.second_register_scroll_y_address)[0] = 0u;
+			video_colour(current_object->route_map.sea_colour_address, 0u);
+			host_of(current_object)->route_map.zoom_x_address[0] = 0x200u;
+			host_of(current_object)->route_map.zoom_y_address[0] = 0x200u;
+			host_of(current_object)->route_map.zoom_center_x_address[0] = 0xA0u;
+			host_of(current_object)->route_map.zoom_center_y_address[0] = 0x70u;
+			host_of(current_object)->route_map.scroll_x_address[0] = 0x180u;
+			host_of(current_object)->route_map.scroll_y_address[0] = 0x70u;
+			host_of(current_object)->route_map.register_scroll_x_address[0] = 0x8C00u;
+			host_of(current_object)->route_map.register_scroll_y_address[0] = 0x70u;
+			host_of(current_object)->route_map.second_scroll_x_address[0] = 0xF8u;
+			host_of(current_object)->route_map.second_scroll_y_address[0] = 0u;
+			host_of(current_object)->route_map.second_register_scroll_x_address[0] = 0xF8u;
+			host_of(current_object)->route_map.second_register_scroll_y_address[0] = 0u;
 			world->send_video_registers = 0xFFu;
 			current_object->route_map.timer = 0x1Eu;
 			current_object->state++;
@@ -120,40 +111,40 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			current_object->route_map.timer = timer - 1u;
 			if (timer == 1u)
 			{
-				PAGE_SELECT(current_object->route_map.second_pages_address)[0] = 0u;
-				PAGE_SELECT(current_object->route_map.second_pages_address)[1] = 0u;
-				io_write16(current_object->route_map.sea_colour_address, 0x7EE0u);
+				host_of(current_object)->route_map.second_pages_address[0] = 0u;
+				host_of(current_object)->route_map.second_pages_address[1] = 0u;
+				video_colour(current_object->route_map.sea_colour_address, 0x7EE0u);
 				current_object->route_map.timer = 9u;
 				current_object->state++;
 			}
 			return;
 		case 3:
-			zoom_x_address = current_object->route_map.zoom_x_address;
-			VIDEO_REGISTER_WORDS(zoom_x_address)[0] += 0x20u;
-			zoom_y_address = current_object->route_map.zoom_y_address;
-			VIDEO_REGISTER_WORDS(zoom_y_address)[0] += 0x20u;
+			zoom_x_address = host_of(current_object)->route_map.zoom_x_address;
+			zoom_x_address[0] += 0x20u;
+			zoom_y_address = host_of(current_object)->route_map.zoom_y_address;
+			zoom_y_address[0] += 0x20u;
 			world->send_video_registers = 0xFFu;
 			timer_2 = current_object->route_map.timer;
 			current_object->route_map.timer = timer_2 - 1u;
 			if (timer_2 != 1u)
 				return;
-			page_select_long = route_map_close_up_pages[screen->index];
-			PAGE_SELECT(current_object->route_map.pages_address)[0] = (uint16_t)page_select_long;
-			PAGE_SELECT(current_object->route_map.pages_address)[1] = (uint16_t)(page_select_long >> 16u);
-			VIDEO_REGISTER_WORDS(current_object->route_map.zoom_x_address)[0] = 0x200u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.zoom_y_address)[0] = 0x200u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.zoom_center_x_address)[0] = 0u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.zoom_center_y_address)[0] = 0u;
-			VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0] = route_map_start_scroll_xs[current_object->route_map.first_branch];
-			VIDEO_REGISTER_WORDS(current_object->route_map.scroll_y_address)[0] = 0x8Cu;
-			VIDEO_REGISTER_WORDS(current_object->route_map.register_scroll_x_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0];
-			VIDEO_REGISTER_WORDS(current_object->route_map.register_scroll_y_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.scroll_y_address)[0];
+			pages_address_long = route_map_close_up_pages[screen->index];
+			host_of(current_object)->route_map.pages_address[0] = (uint16_t)pages_address_long;
+			host_of(current_object)->route_map.pages_address[1] = (uint16_t)(pages_address_long >> 16u);
+			host_of(current_object)->route_map.zoom_x_address[0] = 0x200u;
+			host_of(current_object)->route_map.zoom_y_address[0] = 0x200u;
+			host_of(current_object)->route_map.zoom_center_x_address[0] = 0u;
+			host_of(current_object)->route_map.zoom_center_y_address[0] = 0u;
+			host_of(current_object)->route_map.scroll_x_address[0] = route_map_start_scroll_xs[current_object->route_map.first_branch];
+			host_of(current_object)->route_map.scroll_y_address[0] = 0x8Cu;
+			host_of(current_object)->route_map.register_scroll_x_address[0] = host_of(current_object)->route_map.scroll_x_address[0];
+			host_of(current_object)->route_map.register_scroll_y_address[0] = host_of(current_object)->route_map.scroll_y_address[0];
 			world->send_video_registers = 0xFFu;
 			screen->skip_scroll_update = 0xFFu;
 			object = start_object();
 			object->handler = FUNCTION_route_map_car_update;
 			object->route_map_car.model = player_car->model;
-			object->route_map_car.route_map = address_of(current_object);
+			host_of(object)->route_map_car.route_map = current_object;
 			screen->route_map_signals |= 0x80u;
 			current_object->x = 0xA0u;
 			current_object->y = 0x70u;
@@ -164,7 +155,7 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 				object = start_object();
 				object->handler = FUNCTION_route_map_landmark_update;
 				object->route_map_landmark.index_then_half_rate = landmark_index;
-				object->route_map_landmark.route_map = address_of(current_object);
+				host_of(object)->route_map_landmark.route_map = current_object;
 				landmark_index++;
 				landmarks_left--;
 			} while (landmarks_left != 0u);
@@ -208,7 +199,7 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			{
 				object = start_object();
 				object->handler = FUNCTION_route_map_sign_update;
-				object->route_map_sign.route_map = address_of(current_object);
+				host_of(object)->route_map_sign.route_map = current_object;
 				object->route_map_sign.kind = 0u;
 				screen->route_map_signals &= ~2u;
 				current_object->route_map.checkpoint_legs_left--;
@@ -217,11 +208,11 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 				return;
 			}
 			screen->route_map_signals |= 0x80u;
-			if (RACE(screen->race_copy)->state.finished != 0u)
+			if (host_of(screen)->race_copy->state.finished != 0u)
 			{
 				object = start_object();
 				object->handler = FUNCTION_route_map_sign_update;
-				object->route_map_sign.route_map = address_of(current_object);
+				host_of(object)->route_map_sign.route_map = current_object;
 				object->route_map_sign.kind = 1u;
 			}
 			current_object->route_map.timer = 0x3Cu;
@@ -231,11 +222,11 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			if ((screen->route_map_signals & 0x40u) != 0u)
 			{
 				screen->route_map_signals |= 0x80u;
-				if (RACE(screen->race_copy)->state.finished != 0u)
+				if (host_of(screen)->race_copy->state.finished != 0u)
 				{
 					object = start_object();
 					object->handler = FUNCTION_route_map_sign_update;
-					object->route_map_sign.route_map = address_of(current_object);
+					host_of(object)->route_map_sign.route_map = current_object;
 					object->route_map_sign.kind = 1u;
 				}
 				current_object->route_map.timer = 0x3Cu;
@@ -254,9 +245,9 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			}
 			else
 			{
-				lengths_place = address_of(screen) + 0x700u;
-				leg_distance = (uint32_t)game->race_copies[screen->player].state.segment - player_car->reached_stage_start - SCREEN(lengths_place - 0x700u)->stage_lengths[screen->current_stage];
-				branch_road_length = SCREEN(lengths_place - 0x700u)->branch_road_length;
+				lengths_place = screen;
+				leg_distance = (uint32_t)game->race_copies[screen->player].state.segment - player_car->reached_stage_start - lengths_place->stage_lengths[screen->current_stage];
+				branch_road_length = lengths_place->branch_road_length;
 				current_object->route_map.last_leg_progress = divide_s32(leg_distance << 2, branch_road_length);
 				current_object->route_map.leg_frames = divide_s32(leg_distance * 3u * 2u, branch_road_length);
 				screen->route_map_signals |= 0x40u;
@@ -270,25 +261,25 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 				if (current_object->route_map.first_branch != 0u)
 				{
 					screen->route_map_signals |= 8u;
-					scroll_x_address = current_object->route_map.scroll_x_address;
-					VIDEO_REGISTER_WORDS(scroll_x_address)[0] -= 8u;
+					scroll_x_address = host_of(current_object)->route_map.scroll_x_address;
+					scroll_x_address[0] -= 8u;
 					current_object->x += 8u;
 					return;
 				}
 				screen->route_map_signals |= 4u;
-				scroll_x_address_2 = current_object->route_map.scroll_x_address;
-				VIDEO_REGISTER_WORDS(scroll_x_address_2)[0] += 8u;
+				scroll_x_address_2 = host_of(current_object)->route_map.scroll_x_address;
+				scroll_x_address_2[0] += 8u;
 				current_object->x -= 8u;
 				return;
 			}
 			if ((screen->route_map_signals & 0x40u) != 0u)
 			{
 				screen->route_map_signals |= 0x80u;
-				if (RACE(screen->race_copy)->state.finished != 0u)
+				if (host_of(screen)->race_copy->state.finished != 0u)
 				{
 					object = start_object();
 					object->handler = FUNCTION_route_map_sign_update;
-					object->route_map_sign.route_map = address_of(current_object);
+					host_of(object)->route_map_sign.route_map = current_object;
 					object->route_map_sign.kind = 1u;
 				}
 				current_object->route_map.timer = 0x3Cu;
@@ -322,25 +313,25 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 				if (current_object->route_map.first_branch != 0u)
 				{
 					screen->route_map_signals |= 8u;
-					scroll_x_address_3 = current_object->route_map.scroll_x_address;
-					VIDEO_REGISTER_WORDS(scroll_x_address_3)[0] -= 5u;
+					scroll_x_address_3 = host_of(current_object)->route_map.scroll_x_address;
+					scroll_x_address_3[0] -= 5u;
 					current_object->x += 5u;
 					return;
 				}
 				screen->route_map_signals |= 4u;
-				scroll_x_address_4 = current_object->route_map.scroll_x_address;
-				VIDEO_REGISTER_WORDS(scroll_x_address_4)[0] += 5u;
+				scroll_x_address_4 = host_of(current_object)->route_map.scroll_x_address;
+				scroll_x_address_4[0] += 5u;
 				current_object->x -= 5u;
 				return;
 			}
 			if ((screen->route_map_signals & 0x40u) != 0u)
 			{
 				screen->route_map_signals |= 0x80u;
-				if (RACE(screen->race_copy)->state.finished != 0u)
+				if (host_of(screen)->race_copy->state.finished != 0u)
 				{
 					object = start_object();
 					object->handler = FUNCTION_route_map_sign_update;
-					object->route_map_sign.route_map = address_of(current_object);
+					host_of(object)->route_map_sign.route_map = current_object;
 					object->route_map_sign.kind = 1u;
 				}
 				current_object->route_map.timer = 0x3Cu;
@@ -349,7 +340,7 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			}
 			object = start_object();
 			object->handler = FUNCTION_route_map_sign_update;
-			object->route_map_sign.route_map = address_of(current_object);
+			host_of(object)->route_map_sign.route_map = current_object;
 			object->route_map_sign.kind = 0u;
 			screen->route_map_signals &= 0xFFFFFFF3u;
 			current_object->route_map.checkpoint_legs_left--;
@@ -360,11 +351,11 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			if ((screen->route_map_signals & 0x40u) != 0u)
 			{
 				screen->route_map_signals |= 0x80u;
-				if (RACE(screen->race_copy)->state.finished != 0u)
+				if (host_of(screen)->race_copy->state.finished != 0u)
 				{
 					object = start_object();
 					object->handler = FUNCTION_route_map_sign_update;
-					object->route_map_sign.route_map = address_of(current_object);
+					host_of(object)->route_map_sign.route_map = current_object;
 					object->route_map_sign.kind = 1u;
 				}
 				current_object->route_map.timer = 0x3Cu;
@@ -383,9 +374,9 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			}
 			else
 			{
-				lengths_place = address_of(screen) + 0x700u;
-				leg_distance = (uint32_t)game->race_copies[screen->player].state.segment - player_car->reached_stage_start - SCREEN(lengths_place - 0x700u)->stage_lengths[screen->current_stage];
-				branch_road_length = SCREEN(lengths_place - 0x700u)->branch_road_length;
+				lengths_place = screen;
+				leg_distance = (uint32_t)game->race_copies[screen->player].state.segment - player_car->reached_stage_start - lengths_place->stage_lengths[screen->current_stage];
+				branch_road_length = lengths_place->branch_road_length;
 				current_object->route_map.last_leg_progress = divide_s32(leg_distance << 2, branch_road_length);
 				current_object->route_map.leg_frames = divide_s32(leg_distance * 5u * 2u, branch_road_length);
 				screen->route_map_signals |= 0x40u;
@@ -401,19 +392,19 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 					if (current_object->route_map.first_branch != 0u)
 					{
 						screen->route_map_signals |= 1u;
-						scroll_y_address = current_object->route_map.scroll_y_address;
-						VIDEO_REGISTER_WORDS(scroll_y_address)[0] += 4u;
-						scroll_x_address_5 = current_object->route_map.scroll_x_address;
-						VIDEO_REGISTER_WORDS(scroll_x_address_5)[0]--;
+						scroll_y_address = host_of(current_object)->route_map.scroll_y_address;
+						scroll_y_address[0] += 4u;
+						scroll_x_address_5 = host_of(current_object)->route_map.scroll_x_address;
+						scroll_x_address_5[0]--;
 						current_object->y -= 4u;
 						current_object->x++;
 						return;
 					}
 					screen->route_map_signals |= 2u;
-					scroll_y_address_2 = current_object->route_map.scroll_y_address;
-					VIDEO_REGISTER_WORDS(scroll_y_address_2)[0] -= 4u;
-					scroll_x_address_6 = current_object->route_map.scroll_x_address;
-					VIDEO_REGISTER_WORDS(scroll_x_address_6)[0]++;
+					scroll_y_address_2 = host_of(current_object)->route_map.scroll_y_address;
+					scroll_y_address_2[0] -= 4u;
+					scroll_x_address_6 = host_of(current_object)->route_map.scroll_x_address;
+					scroll_x_address_6[0]++;
 					current_object->y += 4u;
 					current_object->x--;
 					return;
@@ -421,19 +412,19 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 				if (current_object->route_map.first_branch != 0u)
 				{
 					screen->route_map_signals |= 2u;
-					scroll_y_address_2 = current_object->route_map.scroll_y_address;
-					VIDEO_REGISTER_WORDS(scroll_y_address_2)[0] -= 4u;
-					scroll_x_address_6 = current_object->route_map.scroll_x_address;
-					VIDEO_REGISTER_WORDS(scroll_x_address_6)[0]++;
+					scroll_y_address_2 = host_of(current_object)->route_map.scroll_y_address;
+					scroll_y_address_2[0] -= 4u;
+					scroll_x_address_6 = host_of(current_object)->route_map.scroll_x_address;
+					scroll_x_address_6[0]++;
 					current_object->y += 4u;
 					current_object->x--;
 					return;
 				}
 				screen->route_map_signals |= 1u;
-				scroll_y_address = current_object->route_map.scroll_y_address;
-				VIDEO_REGISTER_WORDS(scroll_y_address)[0] += 4u;
-				scroll_x_address_5 = current_object->route_map.scroll_x_address;
-				VIDEO_REGISTER_WORDS(scroll_x_address_5)[0]--;
+				scroll_y_address = host_of(current_object)->route_map.scroll_y_address;
+				scroll_y_address[0] += 4u;
+				scroll_x_address_5 = host_of(current_object)->route_map.scroll_x_address;
+				scroll_x_address_5[0]--;
 				current_object->y -= 4u;
 				current_object->x++;
 				return;
@@ -441,11 +432,11 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			if ((screen->route_map_signals & 0x40u) != 0u)
 			{
 				screen->route_map_signals |= 0x80u;
-				if (RACE(screen->race_copy)->state.finished != 0u)
+				if (host_of(screen)->race_copy->state.finished != 0u)
 				{
 					object = start_object();
 					object->handler = FUNCTION_route_map_sign_update;
-					object->route_map_sign.route_map = address_of(current_object);
+					host_of(object)->route_map_sign.route_map = current_object;
 					object->route_map_sign.kind = 1u;
 				}
 				current_object->route_map.timer = 0x3Cu;
@@ -479,35 +470,35 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 				if (current_object->route_map.first_branch != 0u)
 				{
 					screen->route_map_signals |= 8u;
-					if ((int16_t)VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0] <= 0x10)
+					if ((int16_t)host_of(current_object)->route_map.scroll_x_address[0] <= 0x10)
 					{
 						screen->route_map_signals |= 0x20u;
 						return;
 					}
-					scroll_x_address_7 = current_object->route_map.scroll_x_address;
-					VIDEO_REGISTER_WORDS(scroll_x_address_7)[0] -= 7u;
+					scroll_x_address_7 = host_of(current_object)->route_map.scroll_x_address;
+					scroll_x_address_7[0] -= 7u;
 					current_object->x += 7u;
 					return;
 				}
 				screen->route_map_signals |= 4u;
-				if ((int16_t)VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0] >= 0x2A0)
+				if ((int16_t)host_of(current_object)->route_map.scroll_x_address[0] >= 0x2A0)
 				{
 					screen->route_map_signals |= 0x20u;
 					return;
 				}
-				scroll_x_address_8 = current_object->route_map.scroll_x_address;
-				VIDEO_REGISTER_WORDS(scroll_x_address_8)[0] += 7u;
+				scroll_x_address_8 = host_of(current_object)->route_map.scroll_x_address;
+				scroll_x_address_8[0] += 7u;
 				current_object->x -= 7u;
 				return;
 			}
 			if ((screen->route_map_signals & 0x40u) != 0u)
 			{
 				screen->route_map_signals |= 0x80u;
-				if (RACE(screen->race_copy)->state.finished != 0u)
+				if (host_of(screen)->race_copy->state.finished != 0u)
 				{
 					object = start_object();
 					object->handler = FUNCTION_route_map_sign_update;
-					object->route_map_sign.route_map = address_of(current_object);
+					host_of(object)->route_map_sign.route_map = current_object;
 					object->route_map_sign.kind = 1u;
 				}
 				current_object->route_map.timer = 0x3Cu;
@@ -521,17 +512,17 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			{
 				object = start_object();
 				object->handler = FUNCTION_route_map_sign_update;
-				object->route_map_sign.route_map = address_of(current_object);
+				host_of(object)->route_map_sign.route_map = current_object;
 				object->route_map_sign.kind = 0u;
 				current_object->state = 0xBu;
 				return;
 			}
 			screen->route_map_signals |= 0x80u;
-			if (RACE(screen->race_copy)->state.finished != 0u)
+			if (host_of(screen)->race_copy->state.finished != 0u)
 			{
 				object = start_object();
 				object->handler = FUNCTION_route_map_sign_update;
-				object->route_map_sign.route_map = address_of(current_object);
+				host_of(object)->route_map_sign.route_map = current_object;
 				object->route_map_sign.kind = 1u;
 			}
 			current_object->route_map.timer = 0x3Cu;
@@ -542,33 +533,33 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			current_object->route_map.timer = timer_3 - 1u;
 			if (timer_3 == 1u)
 			{
-				page_select_long_2 = route_map_routes_pages[screen->index];
-				PAGE_SELECT(current_object->route_map.pages_address)[0] = (uint16_t)page_select_long_2;
-				PAGE_SELECT(current_object->route_map.pages_address)[1] = (uint16_t)(page_select_long_2 >> 16u);
-				VIDEO_REGISTER_WORDS(current_object->route_map.zoom_x_address)[0] = 0x400u;
-				VIDEO_REGISTER_WORDS(current_object->route_map.zoom_y_address)[0] = 0x400u;
-				scroll_x_address_9 = current_object->route_map.scroll_x_address;
-				VIDEO_REGISTER_WORDS(scroll_x_address_9)[0] -= 0x180u;
-				scroll_x_address_10 = current_object->route_map.scroll_x_address;
-				VIDEO_REGISTER_WORDS(scroll_x_address_10)[0] -= (uint32_t)current_object->route_map.first_branch << 8;
-				scroll_y_address_3 = current_object->route_map.scroll_y_address;
-				VIDEO_REGISTER_WORDS(scroll_y_address_3)[0] -= 0xF7u;
-				scroll_x_address_11 = current_object->route_map.scroll_x_address;
-				VIDEO_REGISTER_WORDS(scroll_x_address_11)[0] = (int16_t)VIDEO_REGISTER_WORDS(scroll_x_address_11)[0] >> 1;
-				scroll_y_address_4 = current_object->route_map.scroll_y_address;
-				VIDEO_REGISTER_WORDS(scroll_y_address_4)[0] = (int16_t)VIDEO_REGISTER_WORDS(scroll_y_address_4)[0] >> 1;
-				VIDEO_REGISTER_WORDS(current_object->route_map.zoom_center_x_address)[0] = 0xA0u;
-				VIDEO_REGISTER_WORDS(current_object->route_map.zoom_center_y_address)[0] = 0x70u;
-				scroll_x_address_12 = current_object->route_map.scroll_x_address;
-				VIDEO_REGISTER_WORDS(scroll_x_address_12)[0] += 0x1D0u;
-				scroll_y_address_5 = current_object->route_map.scroll_y_address;
-				VIDEO_REGISTER_WORDS(scroll_y_address_5)[0] += 0xA3u;
-				VIDEO_REGISTER_WORDS(current_object->route_map.register_scroll_x_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0];
-				VIDEO_REGISTER_WORDS(current_object->route_map.register_scroll_y_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.scroll_y_address)[0];
+				pages_address_long_2 = route_map_routes_pages[screen->index];
+				host_of(current_object)->route_map.pages_address[0] = (uint16_t)pages_address_long_2;
+				host_of(current_object)->route_map.pages_address[1] = (uint16_t)(pages_address_long_2 >> 16u);
+				host_of(current_object)->route_map.zoom_x_address[0] = 0x400u;
+				host_of(current_object)->route_map.zoom_y_address[0] = 0x400u;
+				scroll_x_address_9 = host_of(current_object)->route_map.scroll_x_address;
+				scroll_x_address_9[0] -= 0x180u;
+				scroll_x_address_10 = host_of(current_object)->route_map.scroll_x_address;
+				scroll_x_address_10[0] -= (uint32_t)current_object->route_map.first_branch << 8;
+				scroll_y_address_3 = host_of(current_object)->route_map.scroll_y_address;
+				scroll_y_address_3[0] -= 0xF7u;
+				scroll_x_address_11 = host_of(current_object)->route_map.scroll_x_address;
+				scroll_x_address_11[0] = (int16_t)scroll_x_address_11[0] >> 1;
+				scroll_y_address_4 = host_of(current_object)->route_map.scroll_y_address;
+				scroll_y_address_4[0] = (int16_t)scroll_y_address_4[0] >> 1;
+				host_of(current_object)->route_map.zoom_center_x_address[0] = 0xA0u;
+				host_of(current_object)->route_map.zoom_center_y_address[0] = 0x70u;
+				scroll_x_address_12 = host_of(current_object)->route_map.scroll_x_address;
+				scroll_x_address_12[0] += 0x1D0u;
+				scroll_y_address_5 = host_of(current_object)->route_map.scroll_y_address;
+				scroll_y_address_5[0] += 0xA3u;
+				host_of(current_object)->route_map.register_scroll_x_address[0] = host_of(current_object)->route_map.scroll_x_address[0];
+				host_of(current_object)->route_map.register_scroll_y_address[0] = host_of(current_object)->route_map.scroll_y_address[0];
 				current_object->x = route_map_whole_scroll_xs[current_object->route_map.first_branch];
 				current_object->y = 0x70u;
-				current_object->x -= VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0];
-				current_object->y -= VIDEO_REGISTER_WORDS(current_object->route_map.scroll_y_address)[0];
+				current_object->x -= host_of(current_object)->route_map.scroll_x_address[0];
+				current_object->y -= host_of(current_object)->route_map.scroll_y_address[0];
 				current_object->x = (int16_t)current_object->x >> 3;
 				current_object->y = (int16_t)current_object->y >> 3;
 				world->send_video_registers = 0xFFu;
@@ -579,42 +570,42 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 			}
 			return;
 		case 16:
-			zoom_x_address_2 = current_object->route_map.zoom_x_address;
-			VIDEO_REGISTER_WORDS(zoom_x_address_2)[0] -= 0x40u;
-			zoom_y_address_2 = current_object->route_map.zoom_y_address;
-			VIDEO_REGISTER_WORDS(zoom_y_address_2)[0] -= 0x40u;
-			scroll_x_address_13 = current_object->route_map.scroll_x_address;
-			VIDEO_REGISTER_WORDS(scroll_x_address_13)[0] += current_object->x;
-			scroll_y_address_6 = current_object->route_map.scroll_y_address;
-			VIDEO_REGISTER_WORDS(scroll_y_address_6)[0] += current_object->y;
+			zoom_x_address_2 = host_of(current_object)->route_map.zoom_x_address;
+			zoom_x_address_2[0] -= 0x40u;
+			zoom_y_address_2 = host_of(current_object)->route_map.zoom_y_address;
+			zoom_y_address_2[0] -= 0x40u;
+			scroll_x_address_13 = host_of(current_object)->route_map.scroll_x_address;
+			scroll_x_address_13[0] += current_object->x;
+			scroll_y_address_6 = host_of(current_object)->route_map.scroll_y_address;
+			scroll_y_address_6[0] += current_object->y;
 			world->send_video_registers = 0xFFu;
 			timer_4 = current_object->route_map.timer;
 			current_object->route_map.timer = timer_4 - 1u;
 			if (timer_4 == 1u)
 			{
-				VIDEO_REGISTER_WORDS(current_object->route_map.zoom_x_address)[0] = 0x200u;
-				VIDEO_REGISTER_WORDS(current_object->route_map.zoom_y_address)[0] = 0x200u;
-				VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0] = route_map_whole_scroll_xs[current_object->route_map.first_branch];
-				VIDEO_REGISTER_WORDS(current_object->route_map.scroll_y_address)[0] = 0x70u;
-				VIDEO_REGISTER_WORDS(current_object->route_map.register_scroll_x_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0];
-				VIDEO_REGISTER_WORDS(current_object->route_map.register_scroll_y_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.scroll_y_address)[0];
-				page_select_long_3 = route_map_world_pages[screen->index];
-				PAGE_SELECT(current_object->route_map.second_pages_address)[0] = (uint16_t)page_select_long_3;
-				PAGE_SELECT(current_object->route_map.second_pages_address)[1] = (uint16_t)(page_select_long_3 >> 16u);
-				VIDEO_REGISTER_WORDS(current_object->route_map.second_scroll_x_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.scroll_x_address)[0];
-				VIDEO_REGISTER_WORDS(current_object->route_map.second_scroll_y_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.scroll_y_address)[0];
-				second_scroll_x_address = current_object->route_map.second_scroll_x_address;
-				VIDEO_REGISTER_WORDS(second_scroll_x_address)[0] -= 0x88u;
-				second_scroll_y_address = current_object->route_map.second_scroll_y_address;
-				VIDEO_REGISTER_WORDS(second_scroll_y_address)[0] -= 0x70u;
-				VIDEO_REGISTER_WORDS(current_object->route_map.second_register_scroll_x_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.second_scroll_x_address)[0];
-				VIDEO_REGISTER_WORDS(current_object->route_map.second_register_scroll_y_address)[0] = VIDEO_REGISTER_WORDS(current_object->route_map.second_scroll_y_address)[0];
+				host_of(current_object)->route_map.zoom_x_address[0] = 0x200u;
+				host_of(current_object)->route_map.zoom_y_address[0] = 0x200u;
+				host_of(current_object)->route_map.scroll_x_address[0] = route_map_whole_scroll_xs[current_object->route_map.first_branch];
+				host_of(current_object)->route_map.scroll_y_address[0] = 0x70u;
+				host_of(current_object)->route_map.register_scroll_x_address[0] = host_of(current_object)->route_map.scroll_x_address[0];
+				host_of(current_object)->route_map.register_scroll_y_address[0] = host_of(current_object)->route_map.scroll_y_address[0];
+				second_pages_address_long = route_map_world_pages[screen->index];
+				host_of(current_object)->route_map.second_pages_address[0] = (uint16_t)second_pages_address_long;
+				host_of(current_object)->route_map.second_pages_address[1] = (uint16_t)(second_pages_address_long >> 16u);
+				host_of(current_object)->route_map.second_scroll_x_address[0] = host_of(current_object)->route_map.scroll_x_address[0];
+				host_of(current_object)->route_map.second_scroll_y_address[0] = host_of(current_object)->route_map.scroll_y_address[0];
+				second_scroll_x_address = host_of(current_object)->route_map.second_scroll_x_address;
+				second_scroll_x_address[0] -= 0x88u;
+				second_scroll_y_address = host_of(current_object)->route_map.second_scroll_y_address;
+				second_scroll_y_address[0] -= 0x70u;
+				host_of(current_object)->route_map.second_register_scroll_x_address[0] = host_of(current_object)->route_map.second_scroll_x_address[0];
+				host_of(current_object)->route_map.second_register_scroll_y_address[0] = host_of(current_object)->route_map.second_scroll_y_address[0];
 				world->send_video_registers = 0xFFu;
 				current_object->state++;
 			}
 			return;
 		case 17:
-			io_write16(current_object->route_map.sea_colour_address, 0u);
+			video_colour(current_object->route_map.sea_colour_address, 0u);
 			object = start_object();
 			object->handler = FUNCTION_route_map_direction_sign_show;
 			legs_left = current_object->route_map.stage;
@@ -627,7 +618,7 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 				object->handler = FUNCTION_route_map_leg_show;
 				object->route_map_leg.leg = leg_number;
 				object->route_map_leg.progress = current_object->route_map.last_leg_progress;
-				object->route_map_leg.map = address_of(current_object);
+				host_of(object)->route_map_leg.map = current_object;
 				leg_number++;
 				legs_left--;
 			} while (legs_left != 0u);
@@ -653,7 +644,7 @@ void CONSOLE_ORIGINAL(route_map_update)(void)
 		}
 		break;
 	}
-	if (screen->dj_mouth_shapes == 0u)
+	if (host_of(screen)->dj_mouth_shapes == NULL)
 	{
 		dj_message = 0x39u;
 		start_dj_message(dj_message);
@@ -703,7 +694,7 @@ void route_map_car_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		if (OBJECT(current_object->route_map_car.route_map)->route_map.stage != 0u)
+		if (host_of(current_object)->route_map_car.route_map->route_map.stage != 0u)
 		{
 			current_object->state++;
 			draw_object(0u);
@@ -796,11 +787,11 @@ void route_map_sign_update(void)
 		current_object->height_scale = 0x100u;
 		current_object->route_map_sign.x_offset = 0xA0;
 		current_object->route_map_sign.y_offset = 0x70;
-		current_object->route_map_sign.x_offset -= OBJECT(current_object->route_map_sign.route_map)->x;
-		current_object->route_map_sign.y_offset -= OBJECT(current_object->route_map_sign.route_map)->y;
+		current_object->route_map_sign.x_offset -= host_of(current_object)->route_map_sign.route_map->x;
+		current_object->route_map_sign.y_offset -= host_of(current_object)->route_map_sign.route_map->y;
 		current_object->route_map_sign.y_offset -= 8u;
-		current_object->x = OBJECT(current_object->route_map_sign.route_map)->x;
-		current_object->y = OBJECT(current_object->route_map_sign.route_map)->y;
+		current_object->x = host_of(current_object)->route_map_sign.route_map->x;
+		current_object->y = host_of(current_object)->route_map_sign.route_map->y;
 		current_object->x += current_object->route_map_sign.x_offset;
 		current_object->y += current_object->route_map_sign.y_offset;
 		current_object->depth_layer = 0x195u;
@@ -815,11 +806,11 @@ void route_map_sign_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		current_object->x = OBJECT(current_object->route_map_sign.route_map)->x;
-		current_object->y = OBJECT(current_object->route_map_sign.route_map)->y;
+		current_object->x = host_of(current_object)->route_map_sign.route_map->x;
+		current_object->y = host_of(current_object)->route_map_sign.route_map->y;
 		current_object->x += current_object->route_map_sign.x_offset;
 		current_object->y += current_object->route_map_sign.y_offset;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(sign_kind);
 		return;
 	case 1:
@@ -828,11 +819,11 @@ void route_map_sign_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		current_object->x = OBJECT(current_object->route_map_sign.route_map)->x;
-		current_object->y = OBJECT(current_object->route_map_sign.route_map)->y;
+		current_object->x = host_of(current_object)->route_map_sign.route_map->x;
+		current_object->y = host_of(current_object)->route_map_sign.route_map->y;
 		current_object->x += current_object->route_map_sign.x_offset;
 		current_object->y += current_object->route_map_sign.y_offset;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(sign_kind);
 		return;
 	case 2:
@@ -842,7 +833,7 @@ void route_map_sign_update(void)
 			return;
 		}
 		current_object->route_map_sign.x_offset = route_map_goal_xs[screen->current_stage - 0x15u];
-		current_object->x = OBJECT(current_object->route_map_sign.route_map)->x;
+		current_object->x = host_of(current_object)->route_map_sign.route_map->x;
 		current_object->x += current_object->route_map_sign.x_offset;
 		current_object->y = 0x5Cu;
 		current_object->route_map_sign.blink--;
@@ -870,7 +861,7 @@ void CONSOLE_ORIGINAL(route_map_landmark_update)(void)
 	{
 	case 0:
 		current_object->draw_mode = 0xAu;
-		landmark = rom_pointer(route_map_landmarks_ADDRESS + (((uint32_t)current_object->route_map_landmark.index_then_half_rate << 4) + ((uint32_t)screen->progress.route_branches[0] << 9)));
+		landmark = &route_map_landmarks[(int32_t)(current_object->route_map_landmark.index_then_half_rate + screen->progress.route_branches[0] * 0x20u)];
 		animation = landmark->animation;
 		animation_start(animation);
 		current_object->palette = landmark->palette;
@@ -878,8 +869,8 @@ void CONSOLE_ORIGINAL(route_map_landmark_update)(void)
 		current_object->height_scale = landmark->height_scale;
 		current_object->route_map_landmark.x_offset = landmark->x_offset;
 		current_object->route_map_landmark.y_offset = landmark->y_offset;
-		current_object->x = OBJECT(current_object->route_map_landmark.route_map)->x;
-		current_object->y = OBJECT(current_object->route_map_landmark.route_map)->y;
+		current_object->x = host_of(current_object)->route_map_landmark.route_map->x;
+		current_object->y = host_of(current_object)->route_map_landmark.route_map->y;
 		current_object->x += current_object->route_map_landmark.x_offset;
 		current_object->y += current_object->route_map_landmark.y_offset;
 		current_object->route_map_landmark.index_then_half_rate = (uint8_t)landmark->half_rate;
@@ -893,8 +884,8 @@ void CONSOLE_ORIGINAL(route_map_landmark_update)(void)
 			current_object->flags = 0u;
 			return;
 		}
-		current_object->x = OBJECT(current_object->route_map_landmark.route_map)->x;
-		current_object->y = OBJECT(current_object->route_map_landmark.route_map)->y;
+		current_object->x = host_of(current_object)->route_map_landmark.route_map->x;
+		current_object->y = host_of(current_object)->route_map_landmark.route_map->y;
 		current_object->x += current_object->route_map_landmark.x_offset;
 		current_object->y += current_object->route_map_landmark.y_offset;
 		if (current_object->route_map_landmark.index_then_half_rate != 0u)
@@ -906,7 +897,7 @@ void CONSOLE_ORIGINAL(route_map_landmark_update)(void)
 				return;
 		}
 		map_depth_from_y();
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
@@ -939,44 +930,47 @@ void map_depth_from_y(void)
    draw mode 8, at x F0, y B0, size 160; palette 41 for 1st, 42 for the others). */
 void stage_result_line_draw(void)
 {
-	uint16_t attribute = 0;
-	uint32_t animation = 0, place_index = 0, place_palette = 0, player = 0, retire_text = 0, text_place = 0;
+	uint16_t attribute = 0, text_x = 0, text_y = 0;
+	uint32_t animation = 0, place_index = 0, place_palette = 0, player = 0;
 	const struct stage_result_place_text *place_text = NULL;
 	const struct stage_result_text *stage_result_text = NULL;
-	uint32_t saved_position = 0;
+	const uint8_t *retire_text = NULL, *text = NULL;
+	uint16_t saved_y = 0, saved_x = 0;
 	uint8_t final_place = 0;
 
 	player = screen->player;
-	if (RACE(screen->host_record)->racer_count <= 1u)
+	if (host_of(screen)->host_record->racer_count <= 1u)
 	{
 		current_object->flags = 0u;
 		current_object->flags_high = 0u;
 		return;
 	}
-	current_object->stage_result_line.place_address = address_of(screen) + 0x320u + player;
-	stage_result_text = rom_pointer(stage_result_labels_ADDRESS + current_object->stage_result_line.stage * 3u * 3u);
+	host_of(current_object)->stage_result_line.place_address = &screen->places[player];
+	stage_result_text = &stage_result_labels[(int32_t)current_object->stage_result_line.stage];
 	attribute = stage_result_text->attribute;
-	text_place = (0x40u + (current_object->stage_result_line.stage << 4)) << 16;
-	text_place |= (uint16_t)(text_place + 0xA8u);
-	stage_result_text = rom_pointer(address_of(stage_result_text) + 2u);
-	saved_position = text_place;
-	draw_text_at(text_place, attribute, address_of(stage_result_text));
-	text_place = (saved_position & ~0xFFFFu) | (uint16_t)(saved_position + 0x40u);
+	text_y = (uint16_t)(0x40u + (current_object->stage_result_line.stage << 4));
+	text_x = 0xA8u;
+	text = stage_result_text->characters;
+	saved_x = 0xA8u;
+	saved_y = text_y;
+	draw_text_at(text_x, text_y, attribute, text);
+	text_y = saved_y;
+	text_x = (uint16_t)(saved_x + 0x40u);
 	player = screen->player;
 	place_index = screen->progress.checkpoint_orders[(int32_t)(player + (current_object->stage_result_line.stage << 3))] * 3u;
 	if (current_object->stage_result_line.last == 0u)
 	{
-		place_text = rom_pointer(stage_result_places_ADDRESS + place_index * 2u);
+		place_text = &stage_result_places[place_index / 3u];
 		attribute = place_text->attribute;
-		place_text = rom_pointer(address_of(place_text) + 2u);
-		draw_text_at(text_place, attribute, address_of(place_text));
+		text = place_text->characters;
+		draw_text_at(text_x, text_y, attribute, text);
 		return;
 	}
 	if (current_object->stage_result_line.stage != 5u)
 	{
 		attribute = stage_result_retire[0].attribute;
-		retire_text = stage_result_retire_ADDRESS + 0x2u;
-		draw_text_at(text_place, attribute, retire_text);
+		retire_text = stage_result_retire->characters;
+		draw_text_at(text_x, text_y, attribute, retire_text);
 		return;
 	}
 	current_object->draw_mode = 8u;
@@ -987,7 +981,7 @@ void stage_result_line_draw(void)
 	current_object->height_scale = 0x160u;
 	animation = PLACE_NUMBER;
 	animation_start(animation);
-	final_place = ~~PLAYER_PLACE(current_object->stage_result_line.place_address)[0];
+	final_place = ~~host_of(current_object)->stage_result_line.place_address[0];
 	current_object->frame = final_place;
 	place_palette = 0x41u;
 	if (final_place != 0u)
@@ -1032,31 +1026,31 @@ void route_map_leg_show(void)
 		current_object->x = 0xFFF7u;
 		current_object->y = 0x2Bu;
 		current_object->depth_layer++;
-		if (current_object->route_map_leg.leg != (uint8_t)OBJECT(current_object->route_map_leg.map)->route_map.stage)
+		if (current_object->route_map_leg.leg != (uint8_t)host_of(current_object)->route_map_leg.map->route_map.stage)
 			current_object->frame = 7u;
 		else
 		{
 			current_object->frame = current_object->route_map_leg.progress;
 			object = start_object();
 			object->handler = FUNCTION_route_map_leg_car_show;
-			object->route_map_leg_car.leg = address_of(current_object);
+			host_of(object)->route_map_leg_car.leg = current_object;
 			current_object->frame--;
 			if ((int8_t)current_object->frame < 0)
 				current_object->frame = 0u;
 		}
 		break;
 	case 1:
-		animation = route_map_first_fork_leg_animations[OBJECT(current_object->route_map_leg.map)->route_map.first_branch];
+		animation = route_map_first_fork_leg_animations[host_of(current_object)->route_map_leg.map->route_map.first_branch];
 		animation_start(animation);
 		current_object->x = 0u;
 		current_object->y = 0u;
 		object = start_object();
 		object->handler = FUNCTION_route_map_checkpoint_show;
-		object->route_map_checkpoint.leg = address_of(current_object);
-		if (current_object->route_map_leg.leg != (uint8_t)OBJECT(current_object->route_map_leg.map)->route_map.stage)
+		host_of(object)->route_map_checkpoint.leg = current_object;
+		if (current_object->route_map_leg.leg != (uint8_t)host_of(current_object)->route_map_leg.map->route_map.stage)
 		{
 			current_object->frame = 7u;
-			current_object->x += route_map_direction_x_shifts[OBJECT(current_object->route_map_leg.map)->route_map.first_branch];
+			current_object->x += route_map_direction_x_shifts[host_of(current_object)->route_map_leg.map->route_map.first_branch];
 			current_object->y += 0x6Bu;
 			current_object->state++;
 			return;
@@ -1064,12 +1058,12 @@ void route_map_leg_show(void)
 		current_object->frame = current_object->route_map_leg.progress;
 		object = start_object();
 		object->handler = FUNCTION_route_map_leg_car_show;
-		object->route_map_leg_car.leg = address_of(current_object);
+		host_of(object)->route_map_leg_car.leg = current_object;
 		current_object->frame--;
 		if ((int8_t)current_object->frame < 0)
 		{
 			current_object->frame = 0u;
-			current_object->x += route_map_direction_x_shifts[OBJECT(current_object->route_map_leg.map)->route_map.first_branch];
+			current_object->x += route_map_direction_x_shifts[host_of(current_object)->route_map_leg.map->route_map.first_branch];
 			current_object->y += 0x6Bu;
 			current_object->state++;
 			return;
@@ -1080,21 +1074,21 @@ void route_map_leg_show(void)
 	case 4:
 	case 5:
 		fork_index = current_object->route_map_leg.leg - 1u;
-		animation = route_map_fork_leg_animations[OBJECT(current_object->route_map_leg.map)->route_map.first_branch * 2u + screen->progress.route_branches[(int32_t)fork_index]];
+		animation = route_map_fork_leg_animations[host_of(current_object)->route_map_leg.map->route_map.first_branch * 2u + screen->progress.route_branches[(int32_t)fork_index]];
 		animation_start(animation);
 		leg_stage = screen->progress.route_stages[(int32_t)(fork_index - 1u)];
 		current_object->x = route_map_stage_xs[leg_stage];
 		current_object->y = route_map_stage_ys[leg_stage];
 		object = start_object();
 		object->handler = FUNCTION_route_map_checkpoint_show;
-		object->route_map_checkpoint.leg = address_of(current_object);
+		host_of(object)->route_map_checkpoint.leg = current_object;
 		current_object->depth_layer += current_object->route_map_leg.leg;
 		if (current_object->route_map_leg.leg != 5u)
 		{
-			if (current_object->route_map_leg.leg != (uint8_t)OBJECT(current_object->route_map_leg.map)->route_map.stage)
+			if (current_object->route_map_leg.leg != (uint8_t)host_of(current_object)->route_map_leg.map->route_map.stage)
 			{
 				current_object->frame = 0xBu;
-				current_object->x += route_map_direction_x_shifts[OBJECT(current_object->route_map_leg.map)->route_map.first_branch];
+				current_object->x += route_map_direction_x_shifts[host_of(current_object)->route_map_leg.map->route_map.first_branch];
 				current_object->y += 0x6Bu;
 				current_object->state++;
 				return;
@@ -1102,26 +1096,26 @@ void route_map_leg_show(void)
 			current_object->frame = current_object->route_map_leg.progress;
 			object = start_object();
 			object->handler = FUNCTION_route_map_leg_car_show;
-			object->route_map_leg_car.leg = address_of(current_object);
+			host_of(object)->route_map_leg_car.leg = current_object;
 			current_object->frame--;
 			if ((int8_t)current_object->frame < 0)
 				current_object->frame = 0u;
-			current_object->x += route_map_direction_x_shifts[OBJECT(current_object->route_map_leg.map)->route_map.first_branch];
+			current_object->x += route_map_direction_x_shifts[host_of(current_object)->route_map_leg.map->route_map.first_branch];
 			current_object->y += 0x6Bu;
 			current_object->state++;
 			return;
 		}
-		if (RACE(screen->race_copy)->state.finished == 0u)
+		if (host_of(screen)->race_copy->state.finished == 0u)
 		{
 			current_object->frame = current_object->route_map_leg.progress;
 			object = start_object();
 			object->handler = FUNCTION_route_map_leg_car_show;
-			object->route_map_leg_car.leg = address_of(current_object);
+			host_of(object)->route_map_leg_car.leg = current_object;
 			current_object->frame--;
 			if ((int8_t)current_object->frame < 0)
 			{
 				current_object->frame = 0u;
-				current_object->x += route_map_direction_x_shifts[OBJECT(current_object->route_map_leg.map)->route_map.first_branch];
+				current_object->x += route_map_direction_x_shifts[host_of(current_object)->route_map_leg.map->route_map.first_branch];
 				current_object->y += 0x6Bu;
 				current_object->state++;
 				return;
@@ -1131,17 +1125,17 @@ void route_map_leg_show(void)
 		{
 			object = start_object();
 			object->handler = FUNCTION_route_map_checkpoint_show;
-			object->route_map_checkpoint.leg = address_of(current_object);
+			host_of(object)->route_map_checkpoint.leg = current_object;
 			object->route_map_checkpoint.kind = 1u;
 			current_object->route_map_leg.progress = 0xBu;
 			object = start_object();
 			object->handler = FUNCTION_route_map_leg_car_show;
-			object->route_map_leg_car.leg = address_of(current_object);
+			host_of(object)->route_map_leg_car.leg = current_object;
 			current_object->frame = 0xBu;
 		}
 		break;
 	}
-	current_object->x += route_map_direction_x_shifts[OBJECT(current_object->route_map_leg.map)->route_map.first_branch];
+	current_object->x += route_map_direction_x_shifts[host_of(current_object)->route_map_leg.map->route_map.first_branch];
 	current_object->y += 0x6Bu;
 	current_object->state++;
 }
@@ -1173,10 +1167,10 @@ void route_map_leg_car_show(void)
 	current_object->width_scale = 0x40u;
 	current_object->height_scale = 0x40u;
 	current_object->depth_layer = 0x194u;
-	switch (OBJECT(current_object->route_map_leg_car.leg)->route_map_leg.leg)
+	switch (host_of(current_object)->route_map_leg_car.leg->route_map_leg.leg)
 	{
 	case 0:
-		place = rom_pointer(route_map_start_leg_car_places_ADDRESS + ((uint32_t)OBJECT(current_object->route_map_leg_car.leg)->route_map_leg.progress << 3));
+		place = &route_map_start_leg_car_places[host_of(current_object)->route_map_leg_car.leg->route_map_leg.progress];
 		current_object->x = place->x;
 		current_object->y = place->y;
 		current_object->x += route_map_direction_x_shifts[screen->progress.route_branches[0]];
@@ -1185,7 +1179,7 @@ void route_map_leg_car_show(void)
 		current_object->state++;
 		return;
 	case 1:
-		place = rom_pointer(route_map_first_fork_leg_car_places_ADDRESS + (((uint32_t)screen->progress.route_branches[0] << 6) + ((uint32_t)OBJECT(current_object->route_map_leg_car.leg)->route_map_leg.progress << 3)));
+		place = &route_map_first_fork_leg_car_places[screen->progress.route_branches[0] * 8u + host_of(current_object)->route_map_leg_car.leg->route_map_leg.progress];
 		current_object->x = place->x;
 		current_object->y = place->y;
 		current_object->x += route_map_direction_x_shifts[screen->progress.route_branches[0]];
@@ -1197,8 +1191,8 @@ void route_map_leg_car_show(void)
 	case 3:
 	case 4:
 	case 5:
-		fork_index = OBJECT(current_object->route_map_leg_car.leg)->route_map_leg.leg - 1u;
-		place = rom_pointer(route_map_fork_leg_car_places_ADDRESS + (((screen->progress.route_branches[0] * 3u) << 6) + ((screen->progress.route_branches[(int32_t)fork_index] * 3u) << 5) + ((uint32_t)OBJECT(current_object->route_map_leg_car.leg)->route_map_leg.progress << 3)));
+		fork_index = host_of(current_object)->route_map_leg_car.leg->route_map_leg.leg - 1u;
+		place = &route_map_fork_leg_car_places[(int32_t)(screen->progress.route_branches[0] * 0x18u + screen->progress.route_branches[(int32_t)fork_index] * 0xCu + host_of(current_object)->route_map_leg_car.leg->route_map_leg.progress)];
 		leg_stage = screen->progress.route_stages[(int32_t)(fork_index - 1u)];
 		current_object->x = route_map_stage_xs[leg_stage];
 		current_object->y = route_map_stage_ys[leg_stage];
@@ -1238,13 +1232,13 @@ void route_map_checkpoint_show(void)
 		current_object->palette = route_map_sign_palettes[kind];
 		current_object->width_scale = 0x100u;
 		current_object->height_scale = 0x100u;
-		current_object->x = OBJECT(current_object->route_map_checkpoint.leg)->x;
-		current_object->y = OBJECT(current_object->route_map_checkpoint.leg)->y;
+		current_object->x = host_of(current_object)->route_map_checkpoint.leg->x;
+		current_object->y = host_of(current_object)->route_map_checkpoint.leg->y;
 		current_object->y -= 6u;
 		current_object->depth_layer = 0x194u;
 		if (current_object->route_map_checkpoint.kind == 1u)
 		{
-			finish_index = screen->progress.route_branches[0] * 2u + screen->progress.route_branches[(int32_t)(OBJECT(current_object->route_map_checkpoint.leg)->route_map_leg.leg - 1u)];
+			finish_index = screen->progress.route_branches[0] * 2u + screen->progress.route_branches[(int32_t)(host_of(current_object)->route_map_checkpoint.leg->route_map_leg.leg - 1u)];
 			current_object->x += route_map_finish_x_offsets[finish_index];
 			current_object->y += route_map_finish_y_offsets[finish_index];
 			current_object->state++;
@@ -1252,7 +1246,7 @@ void route_map_checkpoint_show(void)
 		current_object->state++;
 		return;
 	case 1:
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	case 2:
@@ -1289,14 +1283,14 @@ void route_map_direction_sign_show(void)
 		if (current_object->y == 0xDCu)
 			current_object->state++;
 		colour_cycle = current_object->route_map_direction_sign.colour_timer;
-		colour_cycle = (colour_cycle & ~0xFFu) | (uint8_t)(colour_cycle + 1u);
+		colour_cycle = (uint8_t)(colour_cycle + 1u);
 		current_object->route_map_direction_sign.colour_timer = colour_cycle;
 		current_object->palette = ((colour_cycle >> 2) & 3u) + current_object->route_map_direction_sign.palette_base;
 		draw_object(colour_cycle);
 		return;
 	case 2:
 		colour_cycle = current_object->route_map_direction_sign.colour_timer;
-		colour_cycle = (colour_cycle & ~0xFFu) | (uint8_t)(colour_cycle + 1u);
+		colour_cycle = (uint8_t)(colour_cycle + 1u);
 		current_object->route_map_direction_sign.colour_timer = colour_cycle;
 		current_object->palette = ((colour_cycle >> 2) & 3u) + current_object->route_map_direction_sign.palette_base;
 		draw_object(colour_cycle);

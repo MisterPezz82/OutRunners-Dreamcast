@@ -171,7 +171,7 @@ static int fastest(void)
    the race's cars start (race_cars_start) */
 void console_ghost_start(void)
 {
-	const uint32_t record = race_copy_offsets[GHOST_PLAYER] + GAME_VARIABLES;
+	const uint32_t record = address_of(&game->race_copies[GHOST_PLAYER]);
 
 	load_all();
 	ghost.raced = fastest();
@@ -191,8 +191,8 @@ void console_ghost_start(void)
    goal the run written if it was the goal's fastest */
 void console_ghost_frame(void)
 {
-	const uint32_t own = screen->race_copy;
-	const uint32_t record = race_copy_offsets[GHOST_PLAYER] + GAME_VARIABLES;
+	const uint32_t own = address_of(host_of(screen)->race_copy);
+	const uint32_t record = address_of(&game->race_copies[GHOST_PLAYER]);
 
 	if (!ghost.recording.data || screen->game_mode != GAME_MODE_PLAY)
 		return;
@@ -265,73 +265,75 @@ static void keep_object(uint32_t object)
    copy, each object through the console's handler */
 void race_cars_start(void)
 {
-	const uint32_t record = race_copy_offsets[GHOST_PLAYER] + GAME_VARIABLES;
-	uint32_t car, object, model, car_number, rider_places;
+	struct race *const record = &game->race_copies[GHOST_PLAYER];
+	const struct car_part_place *rider_places;
+	struct object *car, *object;
+	uint32_t model, car_number;
 
 	original_race_cars_start();
 	if (!console.time_attack || ghost.raced < 0 || screen->index != LEFT_SEAT)
 		return;
-	model = RACE_MODEL(RACE(record)) & 7u;
-	car_number = RACE(record)->car_number & 7u;
-	car = address_of(start_object());
-	OBJECT(car)->handler = FUNCTION_race_car_draw;
-	OBJECT(car)->race_car.player = GHOST_PLAYER;
-	OBJECT(car)->race_car.record = record;
-	OBJECT(car)->race_car.model = model;
-	OBJECT(car)->race_car.first_body_piece = race_car_first_body_pieces[model];
-	OBJECT(car)->race_car.first_body_animation = race_car_first_body_animations[model];
-	OBJECT(car)->race_car.driver_animation = race_car_driver_animations[model];
-	OBJECT(car)->race_car.driver_palette = race_car_driver_palettes[model];
-	OBJECT(car)->race_car.driver_frames = race_car_driver_frame_counts[model];
-	OBJECT(car)->race_car.driver_gesture_mask = race_car_driver_gesture_masks[model];
-	OBJECT(car)->race_car.passenger_animation = race_car_passenger_animations[model];
-	OBJECT(car)->race_car.passenger_palette = race_car_passenger_palettes[model];
-	OBJECT(car)->race_car.passenger_frames = race_car_passenger_frame_counts[model];
-	OBJECT(car)->race_car.passenger_gesture_mask = race_car_passenger_gesture_masks[model];
+	model = RACE_MODEL(record) & 7u;
+	car_number = record->car_number & 7u;
+	car = start_object();
+	car->handler = FUNCTION_race_car_draw;
+	car->race_car.player = GHOST_PLAYER;
+	host_of(car)->race_car.record = record;
+	car->race_car.model = model;
+	car->race_car.first_body_piece = race_car_first_body_pieces[model];
+	car->race_car.first_body_animation = race_car_first_body_animations[model];
+	car->race_car.riders[0].animation = race_car_driver_animations[model];
+	car->race_car.riders[0].palette = race_car_driver_palettes[model];
+	car->race_car.riders[0].frames = race_car_driver_frame_counts[model];
+	car->race_car.riders[0].gesture_mask = race_car_driver_gesture_masks[model];
+	car->race_car.riders[1].animation = race_car_passenger_animations[model];
+	car->race_car.riders[1].palette = race_car_passenger_palettes[model];
+	car->race_car.riders[1].frames = race_car_passenger_frame_counts[model];
+	car->race_car.riders[1].gesture_mask = race_car_passenger_gesture_masks[model];
 	rider_places = race_car_rider_places[model];
-	OBJECT(car)->race_car.driver_places = rider_places;
-	OBJECT(car)->race_car.passenger_places = rider_places + 4u;
-	OBJECT(car)->race_car.spray_2_animations = race_car_spray_2_animations_ADDRESS;
-	OBJECT(car)->race_car.spray_2_places = rider_places + 8u;
-	OBJECT(car)->race_car.spray_2_effect = record + 0x52u;
-	OBJECT(car)->race_car.spray_2_side = 2u;
-	OBJECT(car)->race_car.spray_1_animations = race_car_spray_1_animations_ADDRESS;
-	OBJECT(car)->race_car.spray_1_places = rider_places + 0xCu;
-	OBJECT(car)->race_car.spray_1_effect = record + 0x51u;
-	OBJECT(car)->race_car.spray_1_side = 1u;
-	OBJECT(car)->race_car.tag_animation = race_car_tag_animations[car_number];
-	OBJECT(car)->race_car.tag_palette = race_car_tag_palettes[model];
-	OBJECT(car)->race_car.blink_counter = race_car_blink_starts[car_number];
-	OBJECT(car)->race_car.rival = car_number - RACE(screen->race_copy)->car_number;
-	keep_object(car);
-	object = address_of(start_object());
-	OBJECT(object)->handler = race_car_driver_handlers[model];
-	OBJECT(object)->race_car_occupant.car = car;
-	OBJECT(object)->race_car_occupant.occupant = (uint8_t)model;
-	OBJECT(object)->race_car_occupant.body_back = 0xFFu;
-	keep_object(object);
-	object = address_of(start_object());
-	OBJECT(object)->handler = race_car_passenger_handlers[model];
-	OBJECT(object)->race_car_occupant.car = car;
-	OBJECT(object)->race_car_occupant.occupant = (uint8_t)(model + 8u);
-	OBJECT(object)->race_car_occupant.body_back = 0u;
-	keep_object(object);
+	host_of(car)->race_car.riders[0].seat_places = rider_places;
+	host_of(car)->race_car.riders[1].seat_places = rider_places + 1;
+	host_of(car)->race_car.sprays[0].kind_animations = race_car_spray_2_animations;
+	host_of(car)->race_car.sprays[0].wheel_places = rider_places + 2;
+	host_of(car)->race_car.sprays[0].effect = &record->state.wheel_effect_2;
+	car->race_car.sprays[0].side = 2u;
+	host_of(car)->race_car.sprays[1].kind_animations = race_car_spray_1_animations;
+	host_of(car)->race_car.sprays[1].wheel_places = rider_places + 3;
+	host_of(car)->race_car.sprays[1].effect = &record->state.wheel_effect_1;
+	car->race_car.sprays[1].side = 1u;
+	car->race_car.tag_animation = race_car_tag_animations[car_number];
+	car->race_car.tag_palette = race_car_tag_palettes[model];
+	car->race_car.blink_counter = race_car_blink_starts[car_number];
+	car->race_car.rival = car_number - host_of(screen)->race_copy->car_number;
+	keep_object(address_of(car));
+	object = start_object();
+	object->handler = race_car_driver_handlers[model];
+	host_of(object)->race_car_occupant.car = car;
+	object->race_car_occupant.occupant = (uint8_t)model;
+	object->race_car_occupant.body_back = 0xFFu;
+	keep_object(address_of(object));
+	object = start_object();
+	object->handler = race_car_passenger_handlers[model];
+	host_of(object)->race_car_occupant.car = car;
+	object->race_car_occupant.occupant = (uint8_t)(model + 8u);
+	object->race_car_occupant.body_back = 0u;
+	keep_object(address_of(object));
 	for (uint32_t rider = model; rider <= model + 8u; rider += 8u)
 	{
-		object = address_of(start_object());
-		OBJECT(object)->handler = FUNCTION_rider_gesture_update;
-		OBJECT(object)->rider_gesture.car = car;
-		OBJECT(object)->rider_gesture.rider = (uint8_t)rider;
-		OBJECT(object)->rider_gesture.model = (uint8_t)model;
-		OBJECT(object)->rider_gesture.player = GHOST_PLAYER;
-		keep_object(object);
+		object = start_object();
+		object->handler = FUNCTION_rider_gesture_update;
+		host_of(object)->rider_gesture.car = car;
+		object->rider_gesture.rider = (uint8_t)rider;
+		object->rider_gesture.model = (uint8_t)model;
+		object->rider_gesture.player = GHOST_PLAYER;
+		keep_object(address_of(object));
 	}
 }
 
 /* One of the ghost's objects: its own handler, then the sprites it put in the list marked as a ghost */
 void ghost_object_update(void)
 {
-	const uint32_t first = screen->sprite_list_last + 0x10u;
+	const uint32_t first = SPRITE_LIST_LAST(screen) + 0x10u;
 
 	for (int index = 0; index < ghost.object_count; index++)
 		if (ghost.objects[index] == address_of(current_object))
@@ -345,7 +347,7 @@ void ghost_object_update(void)
 			}
 			break;
 		}
-	for (uint32_t sprite = first; sprite <= screen->sprite_list_last; sprite += 0x10u)
+	for (uint32_t sprite = first; sprite <= SPRITE_LIST_LAST(screen); sprite += 0x10u)
 		if ((SPRITE_WORDS(sprite)[0] >> 14) == 0u)    /* (a sprite, not the group's jump) */
 		{
 			SPRITE_WORDS(sprite)[7] |= S32_SPRITE_GHOST;

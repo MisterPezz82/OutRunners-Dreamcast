@@ -1,137 +1,53 @@
 /**
  *    Name:        support.h
- *    Description: what the decompiled sound program uses besides its own C: its memory, the board's ports,
- *                 and the sound board's timing model
- *    Version:     0.1.0
+ *    Description: what the decompiled sound program uses besides its own C: its data and a few helpers
+ *    Version:     0.2.0
  *    Created:     13-10-2026
- *    Modified:    29-10-2026
+ *    Modified:    12-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
- *    The program's memory is the board's (s32/machine.h): SOUND_RAM8/16 is the RAM the Z80 shares with the
- *    V70 (Z80 E000-FFFF), SOUND_ROM8/16 the sound ROM's first 40 KB, and a computed address goes over the
- *    Z80's bus (z80_read8 and the rest: the banked page, the MultiPCM). port_in and port_out are its I/O
- *    instructions.
- *
- *    The timing model (runtime/src/sound_cpu.c): every basic block of the original starts with
- *    z80_block(cycles, fetches). There the board runs what is due by the Z80's time (the YM3438 timers) and
- *    the Z80 takes an interrupt if one is pending and it lets them in; then the block's accesses happen at
- *    that time, its cycles pass and its opcode fetches count the refresh register up. z80_cycles() adds
- *    the extra cycles of a condition that takes the longer way. EI that ends a block lets interrupts in
- *    from the block after the next start, as the Z80 waits one instruction. LD A,R reads the refresh
- *    register (refresh_read): the program takes it for a random number.
+ *    The program's state is its own (sound.h's struct sound), its data what the port opens it with (sound/output.h). When
+ *    it runs is the schedule's (sound/schedule.h); what it plays, the sound layer's (sound/layer.h).
  */
 #ifndef SOUND_SUPPORT_H
 #define SOUND_SUPPORT_H
 
-#include "s32/machine.h"
+#include "sound/requests.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define SOUND_RAM8(address)  (s32_board.shared_ram[(address) & 0x1fff])
-#define SOUND_RAM16(address) (*(uint16_t *)&s32_board.shared_ram[(address) & 0x1fff])
-/* the sound program's chip: its image, or its data from the game's assets (s32_sound_rom_at, sound.c) */
-const uint8_t *s32_sound_rom_at(uint32_t offset);
-
-/* A table of the sound program its C reads by name (the decompiler's registry, src/sound/tables.c): its
-   name, its offset in the chip, and the pointer sound_cpu_attach sets to its data */
+/* A table of the program's data its C reads by name (src/sound/tables.c): its name, the pointer sound_open sets to it,
+   and how many links it holds, when it is one of links, which the C has as pointers: songs[number] (0: values) */
 typedef struct
 {
 	const char *name;
-	uint32_t address;
 	const void **data;
+	size_t links;
 } sound_table;
 
 extern const sound_table sound_tables[];
 extern const size_t sound_table_count;
 
-/* A table read with another width than its elements': 'offset' bytes into it */
-#define TABLE8(table, offset)  (*(const uint8_t *)((const uint8_t *)table##_data + (offset)))
-#define TABLE16(table, offset) (*(const uint16_t *)((const uint8_t *)table##_data + (offset)))
+/* Where the link the data holds at 'place' leads: a song's sequence, in the part of the data its record says ('part'),
+   or a playlist's jump (0) */
+const uint8_t *sound_data_link(const void *place, uint8_t part);
 
-#define SOUND_ROM8(address)  (*s32_sound_rom_at(address))
-#define SOUND_ROM16(address) ((uint16_t)(SOUND_ROM8(address) | SOUND_ROM8((address) + 1) << 8))
-#define SOUND_RAM8S(address)  (*(int8_t *)&SOUND_RAM8(address))
-#define SOUND_RAM16S(address) (*(int16_t *)&SOUND_RAM8(address))
+/* A number of 0-7F at random, for the engine's tremor (sound_schedule.c) */
+uint8_t sound_random(void);
 
-/* Where an address of the shared RAM or the program ROM is: the program's arrays and structures
-   (sound.h) are laid over these bytes, so the state compares byte for byte with the reference */
-#define sound_ram_at(address) ((void *)&s32_board.shared_ram[(address) & 0x1fff])
-#define sound_rom_at(address) ((const void *)s32_sound_rom_at(address))
+/* 'count' bytes of the program's data at 'source' into the state, at 'place' */
+void copy_from_data(void *place, const uint8_t *source, uint16_t count);
 
-/* A part of a variable or field read on its own: the variable's first bytes, or bytes further in */
-/* a pointer moved to another place of its 256-byte page: the low byte replaced (the MIDI queue's next
-   byte, a field of the page's sequence player) */
-#define IN_PAGE(pointer, low) ((uint16_t)(((pointer) & 0xFF00u) | (low)))
-
-#define AS8(variable)  (*(uint8_t *)&(variable))
-#define AS16(variable) (*(uint16_t *)&(variable))
-#define AT8(variable, offset)  (*(uint8_t *)((uint8_t *)&(variable) + (offset)))
-#define AT16(variable, offset) (*(uint16_t *)((uint8_t *)&(variable) + (offset)))
-
-uint8_t z80_read8(uint16_t address);
-uint16_t z80_read16(uint16_t address);
-void z80_write8(uint16_t address, uint8_t value);
-void z80_write16(uint16_t address, uint16_t value);
-uint8_t port_in(uint8_t port);
-void port_out(uint8_t port, uint8_t value);
-
-/* LDIR and LDDR: 'count' bytes (0 is 65536) from 'source' to 'destination', upward or downward; every
-   round but the last takes 21 cycles more, and fetches its two opcode bytes again */
-void move_block(uint16_t source, uint16_t destination, uint16_t count, bool upward);
-
-/* A jump through a table to an entry the table does not have: the original would run whatever is there */
-void sound_invalid_jump(uint32_t address);    /* the default of a switch on a jump table's index */
-
-void z80_block(int cycles, int fetches);
-void z80_cycles(int cycles);
-
-/* The refresh register (seven bits, the eighth as LD R,A left it) after the block's first 'fetches' opcode
-   fetches */
-uint8_t refresh_read(int fetches);
-
-/* IFF2: what LD A,R puts in P/V */
-bool interrupts_enabled(void);
-void interrupts_on(void);
-void interrupts_on_after_block(void);
-void interrupts_off(void);
-
-/* 1 when the byte has an even number of bits set: the Z80's P/V after logic */
-static inline uint32_t parity8(uint32_t value)
+/* Byte 'offset' of an array of 16-bit values, each value's low byte first, is 'value'; the other byte of its value is
+   kept */
+static inline void set_halfword_byte(uint16_t *values, uint16_t offset, uint8_t value)
 {
-	value &= 0xff;
-	value ^= value >> 4;
-	value ^= value >> 2;
-	value ^= value >> 1;
-	return (~value) & 1u;
-}
+	uint16_t *held = &values[offset >> 1];
 
-/* The flags of a + b + carry and a - b - borrow at 8 and 16 bits, where the program keeps them */
-static inline uint32_t z80_carry_add8(uint32_t a, uint32_t b, uint32_t c) { return ((a & 0xff) + (b & 0xff) + c) >> 8 & 1u; }
-static inline uint32_t z80_carry_sub8(uint32_t a, uint32_t b, uint32_t c) { return ((a & 0xff) - (b & 0xff) - c) >> 8 & 1u; }
-static inline uint32_t z80_carry_add16(uint32_t a, uint32_t b, uint32_t c) { return ((a & 0xffff) + (b & 0xffff) + c) >> 16 & 1u; }
-static inline uint32_t z80_carry_sub16(uint32_t a, uint32_t b, uint32_t c) { return ((a & 0xffff) - (b & 0xffff) - c) >> 16 & 1u; }
-static inline uint32_t z80_overflow_add8(uint32_t a, uint32_t b, uint32_t c)
-{
-	const uint32_t result = a + b + c;
-	return ((a ^ result) & (b ^ result)) >> 7 & 1u;
-}
-static inline uint32_t z80_overflow_sub8(uint32_t a, uint32_t b, uint32_t c)
-{
-	const uint32_t result = a - b - c;
-	return ((a ^ b) & (a ^ result)) >> 7 & 1u;
-}
-static inline uint32_t z80_overflow_add16(uint32_t a, uint32_t b, uint32_t c)
-{
-	const uint32_t result = a + b + c;
-	return ((a ^ result) & (b ^ result)) >> 15 & 1u;
-}
-static inline uint32_t z80_overflow_sub16(uint32_t a, uint32_t b, uint32_t c)
-{
-	const uint32_t result = a - b - c;
-	return ((a ^ b) & (a ^ result)) >> 15 & 1u;
+	*held = offset & 1u ? (uint16_t)((*held & 0x00FFu) | (uint16_t)value << 8) : (uint16_t)((*held & 0xFF00u) | value);
 }
 
 /* where the C never goes: past a switch whose every case returns, on an index the original's table does not

@@ -3,7 +3,7 @@
  *    Description: runs the decompiled sound program on the board's time: the Z80's timing model
  *    Version:     0.1.0
  *    Created:     13-10-2026
- *    Modified:    13-11-2026
+ *    Modified:    12-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -15,7 +15,7 @@
  *        last; the board's time is 2.5 board cycles a Z80 cycle (20 MHz against 8), rounded down;
  *      - when a block starts, the YM3438 timers due by then run out, and an interrupt is taken if the
  *        line is up and the Z80 lets interrupts in (not right after an EI that ended the block before):
- *        13 cycles and one count of the refresh register, then sound_irq(); after it returns the same is
+ *        13 cycles and one count of the refresh register, then sound_tick(); after it returns the same is
  *        looked at again;
  *      - the refresh register counts the opcode fetches: every block's (tools/z80/timing.py fetches), two
  *        for every round of a block move but its last, and one for an interrupt; it starts at 0;
@@ -25,11 +25,15 @@
  *        past the board's (the loop's top is where it waits, sound_symbols.txt's "loop" line); while the
  *        Z80 is held in reset, only the timers run.
  */
-#include "sound/support.h"
-#include "sound/chips.h"
+#include "bus.h"
+#include "chips.h"
+#include "timed.h"
+#include "sound/schedule.h"
 #include "s32/byte_order.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define INTERRUPT_CYCLES 13
 
@@ -47,8 +51,12 @@ static uint64_t z80_time(uint64_t time)
 
 /* the sound program's ways in (sound_symbols.txt) */
 void sound_reset(void);
-void sound_irq(void);
-void sound_main_loop(void);
+void sound_tick(void);
+void sound_pass(void);
+/* the links into its RAM the program's C keeps as pointers (src/sound/host.c, tools/core/z80/host_links.py): their
+   addresses into the RAM's bytes, and back */
+void sound_project(void);
+void sound_unproject(void);
 
 static struct
 {
@@ -62,8 +70,14 @@ static struct
 	uint32_t block_refresh; /* ... when the block started */
 } z80 = { 0, false, false, false, true, false, 0, 0 };
 
+/* Without the original's time: the program runs at the game's own rates (sound/schedule.h), as the game's C does, which
+   has to give the same */
+static bool fixed_rate;
+
 void z80_block(int cycles, int fetches)
 {
+	if (fixed_rate)
+		return;
 	for (;;)
 	{
 		sound_chips_timers_due(board_time(z80.clock));
@@ -72,10 +86,10 @@ void z80_block(int cycles, int fetches)
 		z80.interrupts = false;
 		z80.clock += INTERRUPT_CYCLES;
 		z80.refresh++;
-		sound_irq();
+		sound_tick();
 	}
 	z80.after_ei = false;
-	s32_board.sound_cycles = board_time(z80.clock);
+	sound_time = board_time(z80.clock);
 	z80.clock += (uint64_t)cycles;
 	z80.block_refresh = z80.refresh;
 	z80.refresh += (uint32_t)fetches;
@@ -83,6 +97,8 @@ void z80_block(int cycles, int fetches)
 
 uint8_t refresh_read(int fetches)
 {
+	if (fixed_rate)
+		return sound_random();
 	return (uint8_t)((z80.block_refresh + (uint32_t)fetches) & 0x7f);
 }
 
@@ -112,7 +128,7 @@ void interrupts_off(void)
 	z80.interrupts = false;
 }
 
-uint8_t z80_read8(uint16_t address)
+uint8_t (z80_read8)(uint16_t address)
 {
 	return s32_z80_read(address);
 }
@@ -123,7 +139,7 @@ uint16_t z80_read16(uint16_t address)
 	return (uint16_t)(low | s32_z80_read((uint16_t)(address + 1)) << 8);
 }
 
-void z80_write8(uint16_t address, uint8_t value)
+void (z80_write8)(uint16_t address, uint8_t value)
 {
 	s32_z80_write(address, value);
 }
@@ -163,6 +179,25 @@ void move_block(uint16_t source, uint16_t destination, uint16_t count, bool upwa
 	z80.refresh += 2 * (rounds - 1);
 }
 
+void fill_block(void *place, uint8_t value, size_t count)
+{
+	uint8_t *const first = place;
+	const uint16_t address = (uint16_t)(0xe000 + (first - s32_board.shared_ram));
+
+	*first = value;
+	move_block(address, (uint16_t)(address + 1), (uint16_t)(count - 1), true);
+}
+
+void copy_from_data(void *place, const uint8_t *source, uint16_t count)
+{
+	const uint32_t rounds = count;
+
+	memcpy(place, source, rounds);    /* (bytes of the ROM into the RAM it shares: the Z80's order, a byte each) */
+	s32_order_bytes(place, rounds);
+	z80.clock += 21 * (uint64_t)(rounds - 1);
+	z80.refresh += 2 * (rounds - 1);
+}
+
 void sound_invalid_jump(uint32_t address)
 {
 	if (s32_board.log)
@@ -173,10 +208,82 @@ void sound_invalid_jump(uint32_t address)
 	}
 }
 
+/* ---- the game's requests ---- */
+
+/* The game's C asks for its sounds through sound_screens (sound/requests.h), and this C, as the original,
+   reads them in the RAM it shares, where the V70 writes them: what the game has changed since the last run goes there
+   before one, and what the program has changed comes back after it */
+bool sound_game_requests;
+
+enum { SCREEN_PAGES = 0x700, PAGE = 0x100, MUSIC_FADE = 0x918, SCREEN_PLAYERS = 0x800, FIELDS = 7 };
+static const struct
+{
+	uint8_t at;        /* in the screen's page */
+	uint8_t field;
+} requests[FIELDS] =
+{
+	{ 0x00, offsetof(struct sound_screen, command) }, { 0x08, offsetof(struct sound_screen, second_command) },
+	{ 0x10, offsetof(struct sound_screen, engine_revs) }, { 0x12, offsetof(struct sound_screen, engine_requests) },
+	{ 0x13, offsetof(struct sound_screen, engine_sample) }, { 0x14, offsetof(struct sound_screen, engine_loudness) },
+	{ 0x18, offsetof(struct sound_screen, tyre_noise) },
+};
+static uint8_t passed[2][FIELDS];    /* each one's value after the last run */
+
+static void requests_in(void)
+{
+	for (size_t screen = 0; screen < 2; screen++)
+		for (size_t index = 0; index < FIELDS; index++)
+		{
+			const uint8_t value = ((const uint8_t *)&sound_screens[screen])[requests[index].field];
+			uint8_t *shared = &s32_board.shared_ram[SCREEN_PAGES + screen * PAGE + requests[index].at];
+
+			if (value != passed[screen][index])
+			{
+				*shared = value;
+				s32_order_bytes(shared, 1);
+			}
+			passed[screen][index] = *shared;
+		}
+	for (size_t screen = 0; screen < 2; screen++)
+		if (sound_screens[screen].music_fade)
+		{
+			uint8_t *shared = &s32_board.shared_ram[MUSIC_FADE + screen * SCREEN_PLAYERS];
+
+			*shared = sound_screens[screen].music_fade;
+			s32_order_bytes(shared, 1);
+			sound_screens[screen].music_fade = 0;
+		}
+}
+
+static void requests_out(void)
+{
+	for (size_t screen = 0; screen < 2; screen++)
+		for (size_t index = 0; index < FIELDS; index++)
+		{
+			const uint8_t value = s32_board.shared_ram[SCREEN_PAGES + screen * PAGE + requests[index].at];
+			uint8_t *held = (uint8_t *)&sound_screens[screen] + requests[index].field;
+
+			if (value != passed[screen][index])
+				*held = value;
+			passed[screen][index] = *held;
+		}
+}
+
 /* ---- the board's side ---- */
 
-static void on_time_passes(uint64_t until)
+static void run_until(uint64_t until)
 {
+	if (fixed_rate)
+	{
+		/* (the program's C runs only here and below: before it, the links it keeps as pointers are taken from the
+		   RAM's bytes, which the game may have written; after it, their addresses go into them) */
+		if (!z80.held)
+			sound_unproject();
+		sound_schedule_run(until);
+		if (!z80.held)
+			sound_project();
+		return;
+	}
 	if (z80.held)
 	{
 		sound_chips_timers_due(until);
@@ -184,13 +291,28 @@ static void on_time_passes(uint64_t until)
 			z80.clock = z80_time(until);
 		return;
 	}
+	/* the program's C runs only here: before it, the links it keeps as pointers are taken from the RAM's bytes,
+	   which the V70 may have written (the memory test's patterns, put back); after it, their addresses go into
+	   them, so that the V70 and the state's hash read the original's bytes */
+	sound_unproject();
 	if (!z80.running)
 	{
 		z80.running = true;
 		sound_reset();
 	}
 	while (board_time(z80.clock) < until)
-		sound_main_loop();
+		sound_pass();
+	sound_project();
+}
+
+static void on_time_passes(uint64_t until)
+{
+	sound_memory_find();
+	if (sound_game_requests)
+		requests_in();
+	run_until(until);
+	if (sound_game_requests)
+		requests_out();
 }
 
 static void on_sound_irq(bool asserted, uint8_t vector)
@@ -201,6 +323,7 @@ static void on_sound_irq(bool asserted, uint8_t vector)
 
 static void on_sound_reset(bool held)
 {
+	sound_schedule_hold(held);
 	if (held)
 	{
 		z80.running = false;
@@ -212,13 +335,14 @@ static void on_sound_reset(bool held)
 }
 
 /* Hooks the sound program to the board; s32_board.sound_rom and the chips have to be set */
-void sound_cpu_attach(void)
+void sound_cpu_attach(bool at_fixed_rate)
 {
-	/* the tables the program reads by name, where the chip (or the assets) has them */
-	for (size_t index = 0; index < sound_table_count; index++)
-		*sound_tables[index].data = s32_sound_rom_at(sound_tables[index].address);
+	fixed_rate = at_fixed_rate;
+	sound_data_attach();
+	sound_memory_find();
 	z80.clock = z80_time(s32_board.cycles);
 	s32_board.time_passes = on_time_passes;
-	s32_board.sound_irq_changed = on_sound_irq;
+	s32_board.sound_requested = s32_sound_requested;
+	sound_bus.sound_irq_changed = on_sound_irq;
 	s32_board.sound_reset_changed = on_sound_reset;
 }

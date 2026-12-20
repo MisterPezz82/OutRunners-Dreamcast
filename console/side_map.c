@@ -209,28 +209,28 @@ static void map_set_up(void)
 	clear_sprite_group_count();
 	screen->progress.route_branches[0] = (uint8_t)side.first_branch;    /* (the landmarks' set) */
 	screen->route_map_signals = 0u;
-	set_up_background(rom_pointer(0x4868u + (index * 10u + (uint32_t)side.first_branch * 5u) * 4u));
+	set_up_background(&route_map_backgrounds[index * 2u + (uint32_t)side.first_branch]);
 	queue_palette(route_map_background_palette);
-	io_write16(route_map_sea_colour_addresses[index], SEA_COLOUR);
+	video_colour(route_map_sea_colour_addresses[index], SEA_COLOUR);
 	console_page_select(registers->pages_address, route_map_close_up_pages[index]);
 	console_page_select(registers->second_pages_address, 0u);
-	VIDEO_REGISTER_WORDS(registers->zoom_x_address)[0] = 0x200u;
-	VIDEO_REGISTER_WORDS(registers->zoom_y_address)[0] = 0x200u;
-	VIDEO_REGISTER_WORDS(registers->zoom_center_x_address)[0] = 0u;
-	VIDEO_REGISTER_WORDS(registers->zoom_center_y_address)[0] = 0u;
+	registers->zoom_x_address[0] = 0x200u;
+	registers->zoom_y_address[0] = 0x200u;
+	registers->zoom_center_x_address[0] = 0u;
+	registers->zoom_center_y_address[0] = 0u;
 	screen->skip_scroll_update = 0xFFu;
 	side.map = address_of(start_object());
 	OBJECT(side.map)->handler = CONSOLE_CODE_SIDE_MAP;
 	object = address_of(start_object());
 	OBJECT(object)->handler = CONSOLE_CODE_SIDE_MAP_CAR;
 	OBJECT(object)->route_map_car.model = (uint8_t)CAR(SCREEN_1 + SCREEN_CAR)->model;
-	OBJECT(object)->route_map_car.route_map = side.map;
+	host_of(OBJECT(object))->route_map_car.route_map = OBJECT(side.map);
 	for (uint32_t landmark = 0u; landmark < LANDMARKS; landmark++)
 	{
 		object = address_of(start_object());
 		OBJECT(object)->handler = FUNCTION_route_map_landmark_update;
 		OBJECT(object)->route_map_landmark.index_then_half_rate = (uint8_t)landmark;
-		OBJECT(object)->route_map_landmark.route_map = side.map;
+		host_of(OBJECT(object))->route_map_landmark.route_map = OBJECT(side.map);
 	}
 	side.signs = 0;
 	side.at.scroll_x = -1;    /* (the scroll to be set) */
@@ -246,10 +246,10 @@ static void map_show(void)
 	drive_to(side.progress);
 	if (side.at.scroll_x != scroll_x || side.at.scroll_y != scroll_y)
 	{
-		VIDEO_REGISTER_WORDS(registers->scroll_x_address)[0] = (uint16_t)side.at.scroll_x;
-		VIDEO_REGISTER_WORDS(registers->register_scroll_x_address)[0] = (uint16_t)side.at.scroll_x;
-		VIDEO_REGISTER_WORDS(registers->scroll_y_address)[0] = (uint16_t)side.at.scroll_y;
-		VIDEO_REGISTER_WORDS(registers->register_scroll_y_address)[0] = (uint16_t)side.at.scroll_y;
+		registers->scroll_x_address[0] = (uint16_t)side.at.scroll_x;
+		registers->register_scroll_x_address[0] = (uint16_t)side.at.scroll_x;
+		registers->scroll_y_address[0] = (uint16_t)side.at.scroll_y;
+		registers->register_scroll_y_address[0] = (uint16_t)side.at.scroll_y;
 		world->send_video_registers = game->send_video_registers = 0xFFu;
 	}
 	OBJECT(side.map)->x = (uint16_t)side.at.map_x;
@@ -259,7 +259,7 @@ static void map_show(void)
 		const uint32_t sign = address_of(start_object());
 
 		OBJECT(sign)->handler = CONSOLE_CODE_SIDE_MAP_SIGN;
-		OBJECT(sign)->route_map_sign.route_map = side.map;
+		host_of(OBJECT(sign))->route_map_sign.route_map = OBJECT(side.map);
 		OBJECT(sign)->route_map_sign.x_offset = (int16_t)(MAP_X - side.checkpoint_x[side.signs]);
 		OBJECT(sign)->route_map_sign.y_offset = (int16_t)(MAP_Y - side.checkpoint_y[side.signs] - SIGN_ABOVE);
 	}
@@ -295,7 +295,7 @@ void side_map_car_update(void)
 /* A C.P sign (route_map_sign_update's kind 0), its place of the map set when it starts */
 void side_map_sign_update(void)
 {
-	const uint32_t map = current_object->route_map_sign.route_map;
+	const struct object *const map = host_of(current_object)->route_map_sign.route_map;
 
 	if (current_object->state == 0u)
 	{
@@ -307,9 +307,9 @@ void side_map_sign_update(void)
 		current_object->depth_layer = SIGN_DEPTH;
 		current_object->state++;
 	}
-	current_object->x = (uint16_t)(OBJECT(map)->x + current_object->route_map_sign.x_offset);
-	current_object->y = (uint16_t)(OBJECT(map)->y + current_object->route_map_sign.y_offset);
-	animation_advance(0u);
+	current_object->x = (uint16_t)(map->x + current_object->route_map_sign.x_offset);
+	current_object->y = (uint16_t)(map->y + current_object->route_map_sign.y_offset);
+	animation_advance();
 	draw_object(0u);
 }
 

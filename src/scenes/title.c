@@ -3,7 +3,7 @@
  *    Description: the title screen: the cars and riders, the palms, the logo, the seagull, the pictures
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -25,33 +25,34 @@
 void title_screen_update(void)
 {
 	uint8_t next_attract_car = 0, object_index = 0;
-	uint32_t background_setup = 0, objects_left = 0;
+	uint32_t objects_left = 0;
+	const struct background_setup *background_setup = NULL;
 	struct object *object = NULL;
 	const struct title_screen_layer_setup *title_screen_layer_setup = NULL;
+	uint16_t *scroll_x_address = NULL, *scroll_x_address_2 = NULL, *second_scroll_x_address = NULL, *scroll_x_address_3 = NULL, *second_scroll_x_address_2 = NULL;
 	uint8_t frames = 0;
-	uint32_t scroll_x_address = 0, scroll_x_address_2 = 0, second_scroll_x_address = 0, scroll_x_address_3 = 0, second_scroll_x_address_2 = 0;
 
 	switch (current_object->state)
 	{
 	case 0:
 		screen->route_map_signals &= 0xFFFFFF00u;
 		screen->title_logo_shine = 0u;
-		title_screen_layer_setup = rom_pointer(title_screen_layer_setups_ADDRESS + ((uint32_t)screen->index << 3) * 4u);
-		current_object->title_screen.tile_bank_address = title_screen_layer_setup->tile_bank_address;
-		current_object->title_screen.pages_address = title_screen_layer_setup->pages_address;
-		current_object->title_screen.scroll_x_address = title_screen_layer_setup->scroll_x_address;
-		current_object->title_screen.scroll_y_address = title_screen_layer_setup->scroll_y_address;
-		current_object->title_screen.second_tile_bank_address = title_screen_layer_setup->second_tile_bank_address;
-		current_object->title_screen.second_pages_address = title_screen_layer_setup->second_pages_address;
-		current_object->title_screen.second_scroll_x_address = title_screen_layer_setup->second_scroll_x_address;
-		current_object->title_screen.second_scroll_y_address = title_screen_layer_setup->second_scroll_y_address;
-		background_setup = title_background_setups_ADDRESS + screen->index * 5u * 4u;
-		set_up_background(rom_pointer(background_setup));
-		VIDEO_REGISTER_WORDS(current_object->title_screen.second_scroll_y_address)[0] = 0xFFF0u;
-		VIDEO_REGISTER_WORDS(current_object->title_screen.scroll_x_address)[0] = 0x360u;
-		scroll_x_address = current_object->title_screen.scroll_x_address;
-		VIDEO_REGISTER_WORDS(scroll_x_address)[0] += (screen->car_number * 5u) << 6;
-		VIDEO_REGISTER_WORDS(current_object->title_screen.scroll_y_address)[0] = 0x72u;
+		title_screen_layer_setup = &title_screen_layer_setups[screen->index];
+		host_of(current_object)->title_screen.tile_bank_address = title_screen_layer_setup->tile_bank_address;
+		host_of(current_object)->title_screen.pages_address = title_screen_layer_setup->pages_address;
+		host_of(current_object)->title_screen.scroll_x_address = title_screen_layer_setup->scroll_x_address;
+		host_of(current_object)->title_screen.scroll_y_address = title_screen_layer_setup->scroll_y_address;
+		host_of(current_object)->title_screen.second_tile_bank_address = title_screen_layer_setup->second_tile_bank_address;
+		host_of(current_object)->title_screen.second_pages_address = title_screen_layer_setup->second_pages_address;
+		host_of(current_object)->title_screen.second_scroll_x_address = title_screen_layer_setup->second_scroll_x_address;
+		host_of(current_object)->title_screen.second_scroll_y_address = title_screen_layer_setup->second_scroll_y_address;
+		background_setup = &title_background_setups[screen->index];
+		set_up_background(background_setup);
+		host_of(current_object)->title_screen.second_scroll_y_address[0] = 0xFFF0u;
+		host_of(current_object)->title_screen.scroll_x_address[0] = 0x360u;
+		scroll_x_address = host_of(current_object)->title_screen.scroll_x_address;
+		scroll_x_address[0] += (screen->car_number * 5u) << 6;
+		host_of(current_object)->title_screen.scroll_y_address[0] = 0x72u;
 		next_attract_car = screen->next_attract_car;
 		screen->attract_car = next_attract_car;
 		screen->next_attract_car = (next_attract_car + 1u) & 7u;
@@ -76,10 +77,10 @@ void title_screen_update(void)
 		return;
 	case 1:
 		title_screen_start_palms();
-		scroll_x_address_2 = current_object->title_screen.scroll_x_address;
-		VIDEO_REGISTER_WORDS(scroll_x_address_2)[0] += 8u;
-		second_scroll_x_address = current_object->title_screen.second_scroll_x_address;
-		VIDEO_REGISTER_WORDS(second_scroll_x_address)[0] += 0x14u;
+		scroll_x_address_2 = host_of(current_object)->title_screen.scroll_x_address;
+		scroll_x_address_2[0] += 8u;
+		second_scroll_x_address = host_of(current_object)->title_screen.second_scroll_x_address;
+		second_scroll_x_address[0] += 0x14u;
 		frames = (uint8_t)current_object->title_screen.frames;
 		current_object->title_screen.frames = (current_object->title_screen.frames & 0xFF00u) | (frames - 1u & 0xFFu);
 		if (frames != 1u)
@@ -108,18 +109,18 @@ void title_screen_update(void)
 			object_index++;
 			objects_left--;
 		} while (objects_left != 0u);
-		current_object->title_screen.wave_times = title_logo_car_wave_frames_ADDRESS;
+		host_of(current_object)->title_screen.wave_times = title_logo_car_wave_frames;
 		current_object->title_screen.frames = 0u;
 		current_object->state++;
 		return;
 	case 2:
 		title_screen_start_palms();
-		scroll_x_address_3 = current_object->title_screen.scroll_x_address;
-		VIDEO_REGISTER_WORDS(scroll_x_address_3)[0] += 8u;
-		second_scroll_x_address_2 = current_object->title_screen.second_scroll_x_address;
-		VIDEO_REGISTER_WORDS(second_scroll_x_address_2)[0] += 0x14u;
+		scroll_x_address_3 = host_of(current_object)->title_screen.scroll_x_address;
+		scroll_x_address_3[0] += 8u;
+		second_scroll_x_address_2 = host_of(current_object)->title_screen.second_scroll_x_address;
+		second_scroll_x_address_2[0] += 0x14u;
 		current_object->title_screen.frames++;
-		if (current_object->title_screen.frames != TITLE_WAVE_FRAMES(current_object->title_screen.wave_times)[0])
+		if (current_object->title_screen.frames != host_of(current_object)->title_screen.wave_times[0])
 			return;
 		objects_left = 3u;
 		object_index = 0u;
@@ -131,7 +132,7 @@ void title_screen_update(void)
 			object_index++;
 			objects_left--;
 		} while (objects_left != 0u);
-		current_object->title_screen.wave_times += 2u;
+		host_of(current_object)->title_screen.wave_times++;
 		return;
 	}
 }
@@ -154,7 +155,7 @@ void title_car_drive(void)
 	{
 	case 0:
 		current_object->draw_mode = 0xAu;
-		title_car_record = rom_pointer(title_car_records_ADDRESS + ((uint32_t)current_object->title_car.index << 4));
+		title_car_record = &title_car_records[current_object->title_car.index];
 		model = title_car_record->model;
 		animation = title_car_animations[model];
 		animation_start(animation);
@@ -169,11 +170,11 @@ void title_car_drive(void)
 		current_object->depth_layer += title_car_record->depth_layer;
 		object = start_object();
 		object->handler = FUNCTION_title_car_passenger_update;
-		object->title_car_passenger.car = address_of(current_object);
+		host_of(object)->title_car_passenger.car = current_object;
 		object->title_car_passenger.model = model;
 		object = start_object();
 		object->handler = FUNCTION_title_car_driver_update;
-		object->title_car_driver.car = address_of(current_object);
+		host_of(object)->title_car_driver.car = current_object;
 		object->title_car_driver.model = model;
 		current_object->state++;
 		break;
@@ -215,7 +216,7 @@ void title_car_driver_update(void)
 		animation_start(animation);
 		current_object->state++;
 		current_object->draw_mode = 0xAu;
-		current_object->depth_layer = OBJECT(current_object->title_car_driver.car)->depth_layer;
+		current_object->depth_layer = host_of(current_object)->title_car_driver.car->depth_layer;
 		current_object->depth_layer++;
 		return;
 	case 1:
@@ -248,7 +249,7 @@ void title_car_passenger_update(void)
 	animation_start(animation);
 	current_object->state++;
 	current_object->draw_mode = 0xAu;
-	current_object->depth_layer = OBJECT(current_object->title_car_passenger.car)->depth_layer;
+	current_object->depth_layer = host_of(current_object)->title_car_passenger.car->depth_layer;
 	current_object->depth_layer++;
 }
 
@@ -262,8 +263,8 @@ void title_rider_draw(void)
 	y = current_object->title_rider.model;
 	current_object->width_scale = title_rider_scales[y];
 	current_object->height_scale = title_rider_scales[y];
-	current_object->x = OBJECT(current_object->title_rider.car)->x + current_object->title_rider.x_offset;
-	current_object->y = OBJECT(current_object->title_rider.car)->y + current_object->title_rider.y_offset - (OBJECT(current_object->title_rider.car)->title_car.frames & 1u);
+	current_object->x = host_of(current_object)->title_rider.car->x + current_object->title_rider.x_offset;
+	current_object->y = host_of(current_object)->title_rider.car->y + current_object->title_rider.y_offset - (host_of(current_object)->title_rider.car->title_car.frames & 1u);
 	draw_object(y);
 }
 
@@ -375,13 +376,13 @@ void title_logo_update(void)
 		{
 			current_object->state++;
 			current_object->palette = 0x269u;
-			animation_advance(0u);
+			animation_advance();
 			draw_object(0u);
 			return;
 		}
-		palette_list = rom_pointer(current_object->title_logo.palette_list);
+		palette_list = host_of(current_object)->title_logo.palette_list;
 		current_object->palette = palette_list[0];
-		current_object->title_logo.palette_list = address_of(palette_list + 1);
+		host_of(current_object)->title_logo.palette_list = palette_list + 1;
 		draw_object(0u);
 		return;
 	case 3:
@@ -391,7 +392,7 @@ void title_logo_update(void)
 			current_object->frame_time = 2u;
 			current_object->frame_countdown = 2;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
@@ -425,7 +426,7 @@ void title_logo_update(void)
 		object_index_2 = (uint8_t)(object_index_2 + 1u);
 		objects_left--;
 	} while (objects_left != 0u);
-	current_object->title_logo.palette_list = title_logo_flash_palettes_ADDRESS;
+	host_of(current_object)->title_logo.palette_list = title_logo_flash_palettes;
 	current_object->title_logo.frames = 6u;
 	current_object->state++;
 	draw_object(object_index_2);
@@ -462,9 +463,9 @@ void title_logo_copy_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		palette_list = rom_pointer(current_object->title_logo_copy.palette_list);
+		palette_list = host_of(current_object)->title_logo_copy.palette_list;
 		current_object->palette = palette_list[0];
-		current_object->title_logo_copy.palette_list = address_of(palette_list + 1);
+		host_of(current_object)->title_logo_copy.palette_list = palette_list + 1;
 		draw_object(0u);
 		return;
 	}
@@ -472,7 +473,7 @@ void title_logo_copy_update(void)
 	current_object->title_logo_copy.frames = frames_2 - 1u;
 	if (frames_2 == 1u)
 	{
-		current_object->title_logo_copy.palette_list = title_logo_copy_flash_palettes_ADDRESS;
+		host_of(current_object)->title_logo_copy.palette_list = title_logo_copy_flash_palettes;
 		current_object->title_logo_copy.frames = 6u;
 		current_object->state++;
 		draw_object(0u);
@@ -508,7 +509,7 @@ void title_logo_car_update(void)
 		animation = title_car_animations[model];
 		animation_start(animation);
 		current_object->palette = title_logo_car_palettes[model];
-		place = rom_pointer(title_logo_car_places_ADDRESS + ((uint32_t)current_object->title_logo_car.index << 2));
+		place = &title_logo_car_places[current_object->title_logo_car.index];
 		current_object->x = place->x;
 		current_object->y = place->y;
 		current_object->width_scale = 0x40u;
@@ -529,7 +530,7 @@ void title_logo_car_update(void)
 		animation = title_car_animations[model];
 		animation_start(animation);
 		current_object->palette = title_logo_car_palettes[model];
-		place = rom_pointer(title_logo_car_places_ADDRESS + ((uint32_t)current_object->title_logo_car.index << 2));
+		place = &title_logo_car_places[current_object->title_logo_car.index];
 		current_object->x = place->x;
 		current_object->y = place->y;
 		current_object->width_scale = 0x40u;
@@ -595,7 +596,7 @@ void title_logo_stripe_update(void)
 			current_object->frame_time = 2u;
 			current_object->frame_countdown = 2;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
@@ -607,7 +608,7 @@ void title_logo_stripe_update(void)
 	animation = TITLE_LOGO_STRIPE;
 	animation_start(animation);
 	current_object->palette = 0x270u;
-	place = rom_pointer(title_logo_stripe_places_ADDRESS + ((uint32_t)current_object->title_logo_stripe.index << 2));
+	place = &title_logo_stripe_places[current_object->title_logo_stripe.index];
 	current_object->x = place->x;
 	current_object->y = place->y;
 	current_object->depth_layer = 0x198u;
@@ -657,7 +658,7 @@ void title_board_palms_update(void)
 			current_object->frame_time = 3u;
 			current_object->frame_countdown = 6;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
@@ -694,7 +695,7 @@ void title_seagull_fly(void)
 		current_object->palette = 0x272u;
 		current_object->width_scale = 0xC0u;
 		current_object->height_scale = 0xC0u;
-		place = rom_pointer(title_seagull_places_ADDRESS + ((uint32_t)current_object->title_seagull.index << 2));
+		place = &title_seagull_places[current_object->title_seagull.index];
 		current_object->x = place->x;
 		current_object->y = place->y;
 		current_object->depth_layer = 0x198u;
@@ -711,7 +712,7 @@ void title_seagull_fly(void)
 			current_object->title_seagull.centre_x = current_object->x;
 			current_object->title_seagull.centre_y = current_object->y;
 			current_object->state++;
-			animation_advance(0u);
+			animation_advance();
 			draw_object(angle);
 			return;
 		}
@@ -719,7 +720,7 @@ void title_seagull_fly(void)
 		current_object->height_scale += 8u;
 		current_object->x--;
 		current_object->y -= 5u;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	case 1:
@@ -734,7 +735,7 @@ void title_seagull_fly(void)
 			current_object->title_seagull.centre_x = current_object->x;
 			current_object->title_seagull.centre_y = current_object->y;
 			current_object->state++;
-			animation_advance(0u);
+			animation_advance();
 			draw_object(angle);
 			return;
 		}
@@ -742,7 +743,7 @@ void title_seagull_fly(void)
 		current_object->height_scale += 8u;
 		current_object->x--;
 		current_object->y -= 5u;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	case 2:
@@ -757,7 +758,7 @@ void title_seagull_fly(void)
 		y_wave = (uint16_t)((int16_t)sine_table[(uint32_t)current_object->title_seagull.y_angle] >> 12);
 		current_object->x += (int16_t)sine_table[current_object->title_seagull.x_angle & 0xFFFu] >> 9;
 		current_object->y += y_wave;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
@@ -780,7 +781,7 @@ void title_picture_draw(void)
 		break;
 	}
 	current_object->draw_mode = 0u;
-	picture = rom_pointer(title_pictures_ADDRESS + ((uint32_t)current_object->title_picture.index << 4));
+	picture = &title_pictures[current_object->title_picture.index];
 	animation = picture->animation;
 	animation_start(animation);
 	current_object->palette = picture->palette;

@@ -54,7 +54,7 @@ else()
 	set(ORUNNERS_SWITCH_SDL SDL3::SDL3-static)
 endif()
 
-add_executable(OutRunners ports/sdl/main.c ports/sdl/forces.c ports/sdl/controls.c)
+add_executable(OutRunners ports/sdl/main.c ports/sdl/gl_present.c ports/sdl/gl_mixer.c ports/sdl/forces.c ports/sdl/controls.c)
 target_link_libraries(OutRunners PRIVATE orunners_game_console orunners_sound ${ORUNNERS_SWITCH_SDL})
 set_target_properties(OutRunners PROPERTIES SUFFIX ".elf")
 

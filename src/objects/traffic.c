@@ -3,7 +3,7 @@
  *    Description: the traffic: its cars, convoys, people and their hits
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -40,22 +40,22 @@ void traffic_spawner_update(void)
 		current_object->traffic_spawner.stage_start = 0;
 		built_stage = screen->built_stage;
 		current_object->traffic_spawner.stage = built_stage;
-		current_object->traffic_spawner.list = stage_road_object_lists[built_stage];
-		current_object->traffic_spawner.traffic_level = (uint8_t)(8u - RACE(screen->host_record)->racer_count + game->eeprom.settings.game_difficulty);
+		host_of(current_object)->traffic_spawner.list = stage_road_object_lists[built_stage];
+		current_object->traffic_spawner.traffic_level = (uint8_t)(8u - host_of(screen)->host_record->racer_count + game->eeprom.settings.game_difficulty);
 		screen->traffic_draw_distance = screen->draw_distance >> 7;
-		screen->traffic_racer_list = screen->host_record + 0x1Fu;
+		host_of(screen)->traffic_racer_list = &host_of(screen)->host_record->racer_count;
 		screen->traffic_count = 0u;
 		current_object->state++;
 		return;
 	case 1:
-		entry = rom_pointer(current_object->traffic_spawner.list);
+		entry = host_of(current_object)->traffic_spawner.list;
 		if ((screen->demo_flags & 0x100u) == 0u && current_object->traffic_spawner.stage != screen->progress.leader_stage)
 		{
 			current_object->traffic_spawner.stage_start = screen->progress.leader_window_segment;
 			leader_stage = screen->progress.leader_stage;
 			current_object->traffic_spawner.stage = leader_stage;
-			entry = rom_pointer(stage_road_object_lists[leader_stage]);
-			current_object->traffic_spawner.list = address_of(entry);
+			entry = stage_road_object_lists[leader_stage];
+			host_of(current_object)->traffic_spawner.list = entry;
 		}
 		for (;;)
 		{
@@ -68,25 +68,25 @@ void traffic_spawner_update(void)
 			if (negative ^ overflow)
 				break;
 			object_position = (uint16_t)spawn_position;
-			if ((int16_t)RACE(screen->leader_record)->state.window_segment < (int16_t)(spawn_position - screen->traffic_draw_distance))
+			if ((int16_t)host_of(screen)->leader_record->state.window_segment < (int16_t)(spawn_position - screen->traffic_draw_distance))
 				break;
 			level = entry->level;
 			if (current_object->traffic_spawner.traffic_level < level || screen->traffic_count >= 0x20u)
 			{
 				entry++;
-				current_object->traffic_spawner.list = address_of(entry);
+				host_of(current_object)->traffic_spawner.list = entry;
 				continue;
 			}
 			traffic_object = start_object();
 			traffic_object->position = object_position;
-			traffic_object->handler = function_number(entry->handler);
+			traffic_object->handler = entry->handler;
 			traffic_object->traffic.stop_distance = entry->stop_distance;
-			traffic_object->traffic.record = entry->record;
+			host_of(traffic_object)->parameter = entry->record;
 			entry++;
-			current_object->traffic_spawner.list = address_of(entry);
+			host_of(current_object)->traffic_spawner.list = entry;
 			screen->traffic_count++;
 		}
-		racer_list = pointer_to(screen->traffic_racer_list);
+		racer_list = host_of(screen)->traffic_racer_list;
 		stretches = &screen->visible_stretch_count;
 		traffic_draw_distance = screen->traffic_draw_distance;
 		stretch_count = 0u;
@@ -121,34 +121,37 @@ void traffic_spawner_update(void)
    record starts with the distance between them and the records of those that follow, closed by 0; starts
    each (handler 013AB7: traffic_car_update, kept live as long as the one before it is, which ends it)
    that distance behind the one before, keeping the one before in its field 14, with the same
-   stop_distance, counted in screen traffic_count; then becomes a traffic_car with the record after the
-   list. */
+   stop_distance, counted in screen traffic_count; then becomes a traffic_car with its own record, after
+   the list (the C's array has NULL, then that record). */
 void traffic_car_start_convoy(void)
 {
 	uint16_t spacing = 0;
-	uint32_t line = 0;
 	struct object *leader = NULL, *object = NULL;
+	const struct traffic_record *const *followers = NULL;
+	const struct traffic_line_record *line = NULL;
+	const struct traffic_record *record = NULL;
 
-	line = current_object->traffic.record;
-	spacing = (uint16_t)TRAFFIC_LINE_RECORD(line)->spacing;
+	line = host_of(current_object)->traffic.line;
+	spacing = (uint16_t)line->spacing;
 	leader = current_object;
-	line += 4u;
+	followers = line->followers;
 	for (;;)
 	{
-		r12 = TRAFFIC_LINE_FOLLOWERS(line)[0];
-		line += 4u;
-		if (r12 == 0u)
+		record = followers[0];
+		followers++;
+		if (record == NULL)
 			break;
 		object = start_object();
 		object->position = leader->position - spacing;
 		object->handler = FUNCTION_traffic_follower_update;
 		object->traffic_follower.stop_distance = leader->traffic.stop_distance;
-		object->traffic_follower.record = r12;
-		object->traffic_follower.leader = address_of(leader);
+		host_of(object)->traffic_follower.record = record;
+		host_of(object)->traffic_follower.leader = leader;
 		leader = object;
 		screen->traffic_count++;
 	}
-	current_object->traffic.record = line;
+	record = NULL;
+	host_of(current_object)->traffic.record = followers[0];
 	current_object->handler = FUNCTION_traffic_car_update;
 	traffic_car_update();
 }
@@ -169,7 +172,7 @@ void traffic_car_update(void)
 	case 1:
 		break;
 	}
-	if (player_car->at_goal != 0u && (int16_t)(current_object->position - 8u) < (int16_t)RACE(screen->race_copy)->state.window_segment)
+	if (player_car->at_goal != 0u && (int16_t)(current_object->position - 8u) < (int16_t)host_of(screen)->race_copy->state.window_segment)
 	{
 		screen->traffic_count--;
 		current_object->flags = 0u;
@@ -201,8 +204,8 @@ void traffic_car_start(void)
 	uint16_t animation = 0, palette = 0, weight = 0;
 	uint32_t x_offset_long = 0;
 
-	record = rom_pointer(current_object->traffic.record);
-	traffic_sprite_record = rom_pointer(record->sprite);
+	record = host_of(current_object)->traffic.record;
+	traffic_sprite_record = record->sprite;
 	animation = traffic_sprite_record->animation;
 	start_animation = animation;
 	current_object->draw_mode = 0xBu;
@@ -215,7 +218,7 @@ void traffic_car_start(void)
 	current_object->traffic.hit_sound = hit_sound;
 	weight = traffic_sprite_record->weight;
 	current_object->traffic.weight = weight;
-	current_object->traffic.hit_box = address_of(&traffic_sprite_record->hit_box[0]);
+	host_of(current_object)->traffic.hit_box = &traffic_sprite_record->hit_box;
 	current_object->side = (uint8_t)record->side;
 	x_offset_long = record->x_offset;
 	current_object->x_offset = (uint16_t)x_offset_long;
@@ -255,7 +258,7 @@ void traffic_car_draw(uint16_t position_fraction)
 		current_object->flags = 0u;
 		return;
 	}
-	race = pointer_to(screen->race_copy);
+	race = host_of(screen)->race_copy;
 	seen_from = (uint16_t)(position - screen->traffic_draw_distance);
 	segment = race->state.segment;
 	if (current_object->traffic.passed != 0u)
@@ -284,10 +287,10 @@ void traffic_car_draw(uint16_t position_fraction)
 	window_segment = race->state.window_segment;
 	if ((int16_t)position < (int16_t)window_segment || (int16_t)window_segment <= (int16_t)seen_from)
 		return;
-	car_segment_record = pointer_to(address_of(screen) + 0x2000u + player_car->segment_offset);
+	car_segment_record = &screen->road_segments[player_car->segment_offset / 0x20u];
 	frame = car_segment_record->heading;
 	height_difference = car_segment_record->pitch;
-	segment_record = pointer_to(address_of(screen) + 0x2000u + (((uint32_t)(uint16_t)current_object->position << 5) & 0xFFFu));
+	segment_record = &screen->road_segments[(((uint32_t)(uint16_t)current_object->position << 5) & 0xFFFu) / 0x20u];
 	object_height = segment_record->pitch;
 	frame = (uint16_t)((int16_t)((frame << 4) - ((uint32_t)segment_record->heading << 4)) >> 6);
 	screen_x_quarter = (uint16_t)((int16_t)current_object->traffic.screen_x >> 2);
@@ -337,7 +340,7 @@ void traffic_car_draw(uint16_t position_fraction)
    of animation 35C and eight of 35D); the scenarios start it only for a frame or two. */
 void traffic_follower_update(void)
 {
-	if (OBJECT(current_object->traffic_follower.leader)->flags == 0u)
+	if (host_of(current_object)->traffic_follower.leader->flags == 0u)
 	{
 		screen->traffic_count--;
 		current_object->flags = 0u;
@@ -358,7 +361,7 @@ void traffic_follower_update(void)
    has ended it ends too (screen traffic_count less 1). */
 void pulled_vehicle_update(void)
 {
-	if (OBJECT(current_object->pulled_vehicle.leader)->flags == 0u)
+	if (host_of(current_object)->pulled_vehicle.leader->flags == 0u)
 	{
 		screen->traffic_count--;
 		current_object->flags = 0u;
@@ -388,7 +391,7 @@ void traffic_stopping_car_update(void)
 	case 1:
 		break;
 	}
-	if (player_car->at_goal != 0u && (int16_t)(current_object->position - 8u) < (int16_t)RACE(screen->race_copy)->state.window_segment)
+	if (player_car->at_goal != 0u && (int16_t)(current_object->position - 8u) < (int16_t)host_of(screen)->race_copy->state.window_segment)
 	{
 		screen->traffic_count--;
 		current_object->flags = 0u;
@@ -430,34 +433,37 @@ void traffic_stopping_car_update(void)
    stages 25 and 26): its record starts with the distance and the records of what it pulls, closed by 0;
    starts each (handler 013AD8: traffic_stopping_car_update, kept live as long as the one before it is,
    which ends it) that distance behind the one before (its field 14 the one before, the same
-   stop_distance, counted in screen traffic_count), then becomes a traffic_figure with the record after
-   the list. */
+   stop_distance, counted in screen traffic_count), then becomes a traffic_figure with its own record,
+   after the list (the C's array has NULL, then that record). */
 void traffic_figure_start_team(void)
 {
 	uint16_t spacing = 0;
-	uint32_t line = 0;
 	struct object *leader = NULL, *object = NULL;
+	const struct traffic_record *const *followers = NULL;
+	const struct traffic_line_record *line = NULL;
+	const struct traffic_record *record = NULL;
 
-	line = current_object->traffic.record;
-	spacing = (uint16_t)TRAFFIC_LINE_RECORD(line)->spacing;
+	line = host_of(current_object)->traffic.line;
+	spacing = (uint16_t)line->spacing;
 	leader = current_object;
-	line += 4u;
+	followers = line->followers;
 	for (;;)
 	{
-		r12 = TRAFFIC_LINE_FOLLOWERS(line)[0];
-		line += 4u;
-		if (r12 == 0u)
+		record = followers[0];
+		followers++;
+		if (record == NULL)
 			break;
 		object = start_object();
 		object->position = leader->position - spacing;
 		object->handler = FUNCTION_pulled_vehicle_update;
 		object->pulled_vehicle.stop_distance = leader->traffic.stop_distance;
-		object->pulled_vehicle.record = r12;
-		object->pulled_vehicle.leader = address_of(leader);
+		host_of(object)->pulled_vehicle.record = record;
+		host_of(object)->pulled_vehicle.leader = leader;
 		leader = object;
 		screen->traffic_count++;
 	}
-	current_object->traffic.record = line;
+	record = NULL;
+	host_of(current_object)->traffic.record = followers[0];
 	current_object->handler = FUNCTION_traffic_figure_update;
 	traffic_figure_update();
 }
@@ -484,8 +490,8 @@ void traffic_figure_update(void)
 	switch (current_object->state)
 	{
 	case 0:
-		record = rom_pointer(current_object->traffic.record);
-		traffic_sprite_record = rom_pointer(record->sprite);
+		record = host_of(current_object)->traffic.record;
+		traffic_sprite_record = record->sprite;
 		animation = traffic_sprite_record->animation;
 		if (animation != SWORDFISH)
 		{
@@ -498,7 +504,7 @@ void traffic_figure_update(void)
 			current_object->traffic.passing_sound = traffic_sprite_record->passing_sound;
 			current_object->traffic.hit_sound = traffic_sprite_record->hit_sound;
 			current_object->traffic.weight = traffic_sprite_record->weight;
-			current_object->traffic.hit_box = address_of(&traffic_sprite_record->hit_box[0]);
+			host_of(current_object)->traffic.hit_box = &traffic_sprite_record->hit_box;
 			current_object->side = (uint8_t)record->side;
 			x_offset_long = record->x_offset;
 			current_object->x_offset = (uint16_t)x_offset_long;
@@ -514,7 +520,7 @@ void traffic_figure_update(void)
 		current_object->traffic.passing_sound = traffic_sprite_record->passing_sound;
 		current_object->traffic.hit_sound = traffic_sprite_record->hit_sound;
 		current_object->traffic.weight = traffic_sprite_record->weight;
-		current_object->traffic.hit_box = address_of(&traffic_sprite_record->hit_box[0]);
+		host_of(current_object)->traffic.hit_box = &traffic_sprite_record->hit_box;
 		current_object->side = (uint8_t)record->side;
 		x_offset_long_2 = record->x_offset;
 		current_object->x_offset = (uint16_t)x_offset_long_2;
@@ -527,7 +533,7 @@ void traffic_figure_update(void)
 		animation_start(animation);
 		return;
 	case 1:
-		if (player_car->at_goal != 0u && (int16_t)(current_object->position - 8u) < (int16_t)RACE(screen->race_copy)->state.window_segment)
+		if (player_car->at_goal != 0u && (int16_t)(current_object->position - 8u) < (int16_t)host_of(screen)->race_copy->state.window_segment)
 		{
 			screen->traffic_count--;
 			current_object->flags = 0u;
@@ -566,18 +572,18 @@ void traffic_figure_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		race = pointer_to(screen->race_copy);
+		race = host_of(screen)->race_copy;
 		seen_from = (uint16_t)(position - screen->traffic_draw_distance);
 		if ((int16_t)position < (int16_t)race->state.window_segment || (int16_t)race->state.window_segment <= (int16_t)seen_from)
 			return;
-		if ((ITEM_HIT_BOX(current_object->traffic.hit_box)->along_start | ITEM_HIT_BOX(current_object->traffic.hit_box)->along_end) != 0u)
+		if ((host_of(current_object)->traffic.hit_box->along_start | host_of(current_object)->traffic.hit_box->along_end) != 0u)
 		{
 			negative = traffic_hit_check();
 			if (negative)
 				traffic_start_hit_sound();
 		}
 		draw_object(position);
-		animation_advance(0u);
+		animation_advance();
 		return;
 	}
 }
@@ -621,20 +627,22 @@ void traffic_hit_sound_wait(void)
 uint32_t traffic_out_of_view(uint16_t position)
 {
 	uint32_t zero = 0;
-	uint32_t stretch = 0, stretches_left = 0;
+	uint32_t stretches_left = 0;
+	struct screen *stretch_screen = NULL;
+	uint16_t *stretch = NULL;
 	uint16_t stretch_top = 0, stretch_bottom = 0;
 
-	stretch = address_of(screen) + 0xF84u;
-	stretches_left = SCREEN(stretch - 0xF84u)->visible_stretch_count;
-	stretch += 2u;
+	stretch_screen = screen;
+	stretches_left = stretch_screen->visible_stretch_count;
+	stretch = &stretch_screen->visible_stretch_ends[0];
 	do
 	{
-		stretch_top = STRETCH_ENDS(stretch)[0];
-		stretch += 2u;
+		stretch_top = stretch[0];
+		stretch++;
 		if (stretch_top < position)
 			break;
-		stretch_bottom = STRETCH_ENDS(stretch)[0];
-		stretch += 2u;
+		stretch_bottom = stretch[0];
+		stretch++;
 		if (stretch_bottom < position)
 		{
 			zero = 1u == 0u;

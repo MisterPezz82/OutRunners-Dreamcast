@@ -3,15 +3,15 @@
  *    Description: the first run: the game's assets out of the player's ROM set, given (--game), found beside
  *                 the game (on macOS beside its .app) or where it keeps its files, or dropped on a window that
  *                 asks for it
- *    Version:     0.1.1
+ *    Version:     0.2.0
  *    Created:     29-10-2026
- *    Modified:    15-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
  *    As SegaSonic's first run. The window has none of the game's letters (they are in the ROM): it writes
  *    with Kenney Mini (letters.c; font.bmp beside the executable). The ROM set is read once
- *    (runtime/src/extract.c): the assets come out of it into their folder, and the game never opens it again.
+ *    (runtime/src/extract.c): the assets come out of it into their pack, and the game never opens it again.
  */
 #include "first_run.h"
 #include "letters.h"
@@ -137,10 +137,10 @@ static void say_problem(const char *failed, char *problem, size_t size)
 		problem[0] = (char)(problem[0] - 'a' + 'A');
 }
 
-/* The assets out of the ROM set in 'place' (a folder, with its separator): orunners.zip there, or its folder
-   rom/ with the set's files or its .zip. 1 when they came out; a set there they could not come out of leaves
-   what went wrong in 'problem' */
-static int extracted_from(const char *place, const char *folder, char *problem, size_t size)
+/* The assets out of the ROM set in 'place' (a folder, with its separator) into the pack 'pack': orunners.zip
+   there, or its folder rom/ with the set's files or its .zip. 1 when they came out; a set there they could not
+   come out of leaves what went wrong in 'problem' */
+static int extracted_from(const char *place, const char *pack, char *problem, size_t size)
 {
 	char source[1024], probe[1100];
 	const char *failed;
@@ -159,13 +159,13 @@ static int extracted_from(const char *place, const char *folder, char *problem, 
 				return 0;
 		}
 	}
-	if ((failed = game_assets_extract(source, folder)) == NULL)
+	if ((failed = game_assets_extract(source, pack)) == NULL)
 		return 1;
 	say_problem(failed, problem, size);
 	return 0;
 }
 
-int first_run(const char *title, const char *base, const char *saves, const char *folder, const char *set)
+int first_run(const char *title, const char *base, const char *saves, const char *pack, const char *set)
 {
 	SDL_Window *window;
 	SDL_Renderer *renderer;
@@ -176,15 +176,15 @@ int first_run(const char *title, const char *base, const char *saves, const char
 	if (set)
 	{
 		/* (--game: the set a launcher or a shortcut gives, first) */
-		const char *failed = game_assets_extract(set, folder);
+		const char *failed = game_assets_extract(set, pack);
 
 		if (!failed)
 			return 1;
 		say_problem(failed, problem, sizeof(problem));
 	}
-	if (extracted_from(base, folder, problem, sizeof(problem))
-		|| (app_folder(base, beside_app, sizeof(beside_app)) && extracted_from(beside_app, folder, problem, sizeof(problem)))
-		|| ((!base || !saves || strcmp(base, saves) != 0) && extracted_from(saves, folder, problem, sizeof(problem))))
+	if (extracted_from(base, pack, problem, sizeof(problem))
+		|| (app_folder(base, beside_app, sizeof(beside_app)) && extracted_from(beside_app, pack, problem, sizeof(problem)))
+		|| ((!base || !saves || strcmp(base, saves) != 0) && extracted_from(saves, pack, problem, sizeof(problem))))
 		return 1;
 	window = SDL_CreateWindow(title, WINDOW_WIDTH, WINDOW_HEIGHT, 0);
 	renderer = window ? SDL_CreateRenderer(window, NULL) : NULL;
@@ -217,7 +217,7 @@ int first_run(const char *title, const char *base, const char *saves, const char
 			const char *failed;
 
 			draw_window(renderer, &font, title, NULL, 1);
-			failed = game_assets_extract(event.drop.data, folder);    /* (SDL's own: not freed) */
+			failed = game_assets_extract(event.drop.data, pack);    /* (SDL's own: not freed) */
 			if (!failed)
 				done = 1;
 			else

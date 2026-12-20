@@ -9,15 +9,14 @@ Anbernic build ([ports/anbernic](../anbernic/README.md)) with what this handheld
 - **The buttons from PortMaster**: the launcher takes PortMaster's `control.txt`, gives SDL its mapping of the
   handheld ("GO-Super Gamepad") and starts `gptokeyb`. **SELECT + START leave the game**: Anbernic's MENU is
   joystick button 8, which on the R36S is the d-pad's up, so it is left out (`HANDHELD_MENU_BUTTON=255`).
-- **The game and its sound at 60 a second** (`ORUNNERS_FRAMESKIP=2`): the RK3326 takes about 20 ms a frame
-  with the picture drawn, so a frame already past its time is not drawn (never more than 2 in a row), while the
-  game and the sound board run every frame; the sound starts with 3 frames of silence queued, so a late frame
-  does not leave the device without sound. Without it the game ran at 46-55 frames a second, slower than the
-  arcade, its music broken up.
+- **Every frame drawn, the picture on the GPU** (2.0): the frames are mixed and their layers and sprites drawn by
+  OpenGL ES 3 shaders on the Mali-G31, as on the other ports, so the RK3326's cores run the game and the sound
+  board alone. Up to 1.4 the picture was drawn on the CPU (about 20 ms a frame with it), and a frame already past
+  its time was not drawn (`ORUNNERS_FRAMESKIP=2`), which 2.0 no longer does.
 - **Built for the Cortex-A35** (`-mcpu=cortex_a35`, Zig's name for it).
 
-On an R36S (ArkOS 07312025, PortMaster 2026.06.23) it runs at 60 frames a second, a quarter or so of the
-frames not drawn in a race, with the sound whole.
+1.4 on an R36S (ArkOS 07312025, PortMaster 2026.06.23) ran at 60 frames a second, a quarter or so of the
+frames not drawn in a race, with the sound whole. 2.0 on the GPU, every frame drawn, is not yet tried on one.
 
 ## Installing it (for players)
 
@@ -33,8 +32,8 @@ with your ROM set, as OutRunners Anbernic makes `PORTS` ([ports/anbernic](../anb
 
 The folder `outrunners` has the game's data in it: it is yours alone, never share it.
 
-What the game says goes to `outrunners/outrunners.log`: PortMaster's device, the mapping, and every 300
-frames the frames a second, how many were not drawn and the sound queued.
+What the game says goes to `outrunners/outrunners.log`: PortMaster's device, the mapping, whether the frames are
+drawn on the GPU (`gl: ...`), and every 300 frames the frames a second and a frame's time (its video, showing it).
 
 ## Building
 

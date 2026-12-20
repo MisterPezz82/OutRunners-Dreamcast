@@ -68,6 +68,7 @@ enum
 	PAGE_CONTROLS,
 	PAGE_NETWORK,
 	PAGE_NAME,
+	PAGE_CODE,          /* JOIN: a room's code, written */
 	PAGE_ROOMS,         /* JOIN: the rooms found */
 	PAGE_ROOM,          /* the room hosted or joined */
 	PAGE_SOUND          /* OPTIONS' SOUND: VOLUME, MUSIC, EFFECTS and VOICE (issue 57) */
@@ -77,7 +78,7 @@ static const char *const menu_items[] = { "ARCADE", "2 PLAYERS", "NETWORK", "& K
 static const char *const deluxe_items[] = { "CLASSIC", "TIME ATTACK", "FULL", "REVERSE", "BACK" };
 static const char *const options_items[] = { "CONTROLS", "DIFFICULTY", "TIME", "VIDEO", "SOUND", "SOUND TEST", "STEERING", "FPS",
 	"2P MUSIC", "BACK" };
-static const char *const network_items[] = { "HOST", "JOIN", "NAME", "PLAYERS", "BACK" };
+static const char *const network_items[] = { "HOST", "JOIN", "ROOM CODE", "NAME", "PLAYERS", "BACK" };
 /* the letters NAME goes through: the font's (a space shown as _ while it is written) */
 static const char name_letters[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-";
 static const char *const time_stages[TIME_STAGES] = { "PRE-STAGE", "STAGE 1", "STAGE 2", "STAGE 3", "STAGE 4",
@@ -98,7 +99,7 @@ enum { MENU_ARCADE, MENU_TWO_PLAYERS, MENU_NETWORK, MENU_DELUXE, MENU_OPTIONS, M
 enum { DELUXE_CLASSIC, DELUXE_TIME_ATTACK, DELUXE_FULL, DELUXE_REVERSE, DELUXE_BACK };
 enum { OPTIONS_CONTROLS, OPTIONS_DIFFICULTY, OPTIONS_TIME, OPTIONS_VIDEO, OPTIONS_SOUND, OPTIONS_SOUND_TEST,
 	OPTIONS_STEERING, OPTIONS_FPS, OPTIONS_MUSIC, OPTIONS_BACK };
-enum { NETWORK_HOST, NETWORK_JOIN, NETWORK_NAME, NETWORK_PLAYERS, NETWORK_BACK };
+enum { NETWORK_HOST, NETWORK_JOIN, NETWORK_CODE, NETWORK_NAME, NETWORK_PLAYERS, NETWORK_BACK };
 
 /* The lines a build shows of the title's menu and of OPTIONS: a computer's, all of them. A game device's
    (ORUNNERS_HANDHELD) has no VIDEO, its picture fixed (ports/sdl/main.c); nor CONTROLS where its controls are
@@ -153,6 +154,7 @@ static void set_network_lines(void)
 	network_line_count = 0;
 	network_lines[network_line_count++] = NETWORK_HOST;
 	network_lines[network_line_count++] = NETWORK_JOIN;
+	network_lines[network_line_count++] = NETWORK_CODE;
 	network_lines[network_line_count++] = NETWORK_NAME;
 	if (two_players_offered)
 		network_lines[network_line_count++] = NETWORK_PLAYERS;
@@ -202,6 +204,9 @@ static struct
 	bool music;             /* the menu's song asked for */
 	char name[CONSOLE_NAME_LENGTH + 1];    /* NAME: the name being written */
 	int name_at;            /* NAME: the letter being changed */
+	char code[CONSOLE_ROOM_CODE_LENGTH + 1];    /* CODE: the room's code being written, */
+	int code_at;            /* its letter being changed, */
+	int code_room;          /* and JOIN's line of the room */
 } menu = { .controls_waiting = -1 };
 
 console_window console_window_settings = { .window_scale = 2, .pixels = PIXELS_SHARP, .volume = 5, .music_volume = 5,
@@ -326,6 +331,7 @@ static int lines_of(int page)
 		case PAGE_CONTROLS: return 0;    /* (its grid moves its own way: controls_move) */
 		case PAGE_NETWORK: return network_line_count;
 		case PAGE_NAME: return 0;        /* (its letters move their own way: name_frame) */
+		case PAGE_CODE: return 0;        /* (and the code's: code_frame) */
 		case PAGE_ROOMS: return console_network_room_count() + 1;
 		case PAGE_ROOM: return console_network_hosting() ? 2 : 1;
 		default: return 0;
@@ -973,6 +979,11 @@ static void network_frame(uint32_t pressed)
 		console_network_problem_seen();
 	if (change(pressed) && item == NETWORK_PLAYERS)
 		console_network_set_players(console_network_players() == 1 ? 2 : 1);
+	if ((change(pressed) || (pressed & ACTION_BIT(ACTION_ACCEPT))) && item == NETWORK_CODE)
+	{
+		console_window_settings.room_code = !console_window_settings.room_code;
+		console_window_settings.changed = true;    /* (the port keeps it) */
+	}
 	if (pressed & (ACTION_BIT(ACTION_ACCEPT) | ACTION_BIT(ACTION_START)))
 		switch (item)
 		{
@@ -994,6 +1005,8 @@ static void network_frame(uint32_t pressed)
 			case NETWORK_PLAYERS:
 				console_network_set_players(console_network_players() == 1 ? 2 : 1);
 				break;
+			case NETWORK_CODE:
+				break;    /* (ON and OFF above) */
 			case NETWORK_BACK:
 				open_page(PAGE_MENU, MENU_LINE(MENU_NETWORK));
 				return;
@@ -1005,6 +1018,8 @@ static void network_frame(uint32_t pressed)
 
 		if (network_lines[index] == NETWORK_NAME)
 			shown = console_window_settings.name;
+		else if (network_lines[index] == NETWORK_CODE)
+			shown = console_window_settings.room_code ? "< ON >" : "< OFF >";
 		else if (network_lines[index] == NETWORK_PLAYERS)
 		{
 			snprintf(value, sizeof(value), "< %d >", console_network_players());
@@ -1066,6 +1081,48 @@ static void name_frame(uint32_t pressed)
 	darken_page();
 }
 
+/* CODE: the code of the room chosen in JOIN, written as NAME is (UP and DOWN change the letter, LEFT and RIGHT go
+   to the one beside it); ACCEPT joins the room with it, BACK goes back to JOIN */
+static void code_frame(uint32_t pressed)
+{
+	const char *const letters = console_network_code_letters();
+	const int count = (int)strlen(letters);
+	int x = (SCREEN_WIDTH - CONSOLE_ROOM_CODE_LENGTH * 16) / 2;
+	char shown[2] = { 0, 0 };
+
+	if (!console_network_searching())
+	{
+		open_page(PAGE_NETWORK, NETWORK_LINE(NETWORK_JOIN));
+		return;
+	}
+	if (pressed & ACTION_BIT(ACTION_BACK))
+	{
+		open_page(PAGE_ROOMS, menu.code_room);
+		return;
+	}
+	if (pressed & (ACTION_BIT(ACTION_ACCEPT) | ACTION_BIT(ACTION_START)))
+	{
+		console_network_join_chosen(menu.code);
+		open_page(PAGE_ROOM, 0);
+		return;
+	}
+	if (pressed & (ACTION_BIT(ACTION_UP) | ACTION_BIT(ACTION_DOWN)))
+	{
+		const char *const at = strchr(letters, menu.code[menu.code_at]);
+
+		menu.code[menu.code_at] = letters[step(at ? (int)(at - letters) : 0, (pressed & ACTION_BIT(ACTION_UP)) ? 1 : -1,
+			0, count - 1)];
+	}
+	menu.code_at = step(menu.code_at, change(pressed), 0, CONSOLE_ROOM_CODE_LENGTH - 1);
+	page_heading("ROOM CODE");
+	for (int at = 0; at < CONSOLE_ROOM_CODE_LENGTH; at++, x += 16)
+	{
+		shown[0] = menu.code[at];
+		console_text(x, PAGE_Y + 40, 2, at == menu.code_at ? colours.chosen : colours.item, shown);
+	}
+	darken_page();
+}
+
 /* JOIN: the rooms the local network has (their host's name, their devices), and BACK */
 static void rooms_frame(uint32_t pressed)
 {
@@ -1087,6 +1144,17 @@ static void rooms_frame(uint32_t pressed)
 	if ((pressed & (ACTION_BIT(ACTION_ACCEPT) | ACTION_BIT(ACTION_START))) && menu.choice < rooms
 		&& !console_network_room_full(menu.choice))
 	{
+		if (console_network_room_coded(menu.choice))
+		{
+			/* (its code first: the first letter in each place) */
+			console_network_choose_room(menu.choice);
+			memset(menu.code, console_network_code_letters()[0], CONSOLE_ROOM_CODE_LENGTH);
+			menu.code[CONSOLE_ROOM_CODE_LENGTH] = '\0';
+			menu.code_at = 0;
+			menu.code_room = menu.choice;
+			open_page(PAGE_CODE, 0);
+			return;
+		}
 		console_network_join(menu.choice);
 		open_page(PAGE_ROOM, 0);
 		return;
@@ -1109,7 +1177,7 @@ static void room_frame(uint32_t pressed)
 	const bool host = console_network_hosting();
 	const int members = console_network_member_count();
 	const int y = PAGE_Y + 16 + 5 * PAGE_STEP;    /* (under four devices and a gap) */
-	char text[32];
+	char text[32], code[CONSOLE_ROOM_CODE_LENGTH + 1];
 
 	if (!console_network_in_room())
 	{
@@ -1129,7 +1197,14 @@ static void room_frame(uint32_t pressed)
 		console_network_start();    /* (the race on the left seat's next frame: check_game_start) */
 		return;
 	}
-	page_heading(console_network_joining() ? "JOINING" : "ROOM");
+	if (console_network_code(code))
+	{
+		/* (a room with a code: the code in its heading, for its players to tell the others) */
+		snprintf(text, sizeof(text), "%s %s", console_network_joining() ? "JOINING" : "ROOM", code);
+		page_heading(text);
+	}
+	else
+		page_heading(console_network_joining() ? "JOINING" : "ROOM");
 	for (int index = 0; index < members; index++)
 	{
 		console_network_member(index, text, sizeof(text));
@@ -1253,7 +1328,7 @@ int console_menu_frame(uint32_t mode)
 	if (!menu.music)
 	{
 		menu.music = true;
-		queue_sound((uint8_t)(radio_songs[MENU_SONG] >> 24));
+		queue_sound(radio_songs[MENU_SONG].sound);
 	}
 	if ((menu.page == PAGE_MENU || menu.page == PAGE_DELUXE)
 		&& (pressed & (ACTION_BIT(ACTION_UP) | ACTION_BIT(ACTION_DOWN) | ACTION_BIT(ACTION_ACCEPT)
@@ -1353,8 +1428,8 @@ int console_menu_frame(uint32_t mode)
 
 	/* NETWORK and its pages (in their own colours), and OPTIONS and its, over the title's opening */
 	hold_title(true);
-	page_colours(menu.page == PAGE_NETWORK || menu.page == PAGE_NAME || menu.page == PAGE_ROOMS
-		|| menu.page == PAGE_ROOM);
+	page_colours(menu.page == PAGE_NETWORK || menu.page == PAGE_NAME || menu.page == PAGE_CODE
+		|| menu.page == PAGE_ROOMS || menu.page == PAGE_ROOM);
 	switch (menu.page)
 	{
 		case PAGE_NETWORK:
@@ -1365,6 +1440,9 @@ int console_menu_frame(uint32_t mode)
 			return MENU_NOTHING;
 		case PAGE_NAME:
 			name_frame(pressed);
+			return MENU_NOTHING;
+		case PAGE_CODE:
+			code_frame(pressed);
 			return MENU_NOTHING;
 		case PAGE_ROOMS:
 			rooms_frame(pressed);

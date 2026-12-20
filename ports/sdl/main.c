@@ -2,14 +2,15 @@
  *    Name:        main.c
  *    Description: the game in a window: SDL2 shows its screens, plays its sound, reads the controls and
  *                 keeps the pace, around the same game and board the headless runs check
- *    Version:     0.1.6
+ *    Version:     0.1.7
  *    Created:     21-10-2026
- *    Modified:    05-12-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
- *    Usage: "OutRunners Arcade" or OutRunners [--script FILE [--fast]] [--hashes FILE] [--video-hashes FILE]
- *                    [--sound-hashes FILE] [--assets FOLDER] [--game SET] [--prepare --game SET]
+ *    Usage: "OutRunners Arcade" or OutRunners [--script FILE [--fast] [--actions FILE]] [--hashes FILE]
+ *                    [--video-hashes FILE] [--sound-hashes FILE] [--frame-hashes FILE] [--assets FOLDER] [--game SET]
+ *                    [--prepare --game SET] [--cpu-mixer | --cpu-layers | --cpu-sprites | --gpu-check]
  *
  *    The game (src/) and the board (runtime/) run as they are: this file only wraps them. Where the board
  *    has its hooks, the port does its part: when VBLANK starts the video draws both screens and the port
@@ -24,10 +25,11 @@
  *    are the same on a processor of either byte order; the console version's are outrunners.eeprom and
  *    outrunners.bookkeeping.
  *
- *    The game's data is its assets (game/assets.h), the files extract_assets.py writes from the player's
- *    ROM set: --assets, or the folder 'assets' beside the executable, beside the .app on macOS, in the
- *    folder of what the game keeps, or in the current folder. Where there is none, the first run takes them
- *    out of the ROM set itself into the folder of what the game keeps (first_run.c, runtime/src/extract.c):
+ *    The game's data is its assets (game/assets.h), out of the player's ROM set: --assets (a pack, or a folder
+ *    extract_assets.py wrote), the pack the game made itself in the folder of what it keeps, or a pack
+ *    (outrunners.assets) or the folder 'assets' beside the executable, beside the .app on macOS, in the folder
+ *    of what the game keeps, or in the current folder. Where there is none, the first run makes the pack out of
+ *    the ROM set itself in the folder of what the game keeps (first_run.c, runtime/src/extract.c, in a moment):
  *    orunners.zip or rom/ beside the game or in that folder, or a set dropped on its window. --game SET gives
  *    it the set (orunners.zip, or a folder of its files) to take them out of first, as a launcher or a
  *    shortcut can; --prepare --game SET only takes them out, with no window, saying how far it is on the
@@ -43,9 +45,17 @@
  *    --script plays a control script (runtime/include/s32/script.h) instead of the keyboard, to its end,
  *    from a blank EEPROM and sound RAM that it does not keep; --fast runs it without waiting for the frames'
  *    time.
+ *    --actions (OutRunners, with --script) plays the console's menu actions as orunners_console_headless's
+ *    --actions does (tests/console).
  *    --hashes, --video-hashes and --sound-hashes write for each frame the hashes ports/headless and
  *    tools/core/system32/reference/s32ref write, so a script run in the window compares with the reference
- *    frame by frame.
+ *    frame by frame; --frame-hashes FILE each frame as the window shows it (the GPU's read back), so a run with
+ *    the frames on the GPU compares with one on the CPU.
+ *    The frames are mixed on the GPU where SDL's renderer is GL's with OpenGL 3 or OpenGL ES 3 (gl_mixer.c), and
+ *    their layers (the text, the tilemaps, the bitmap, the backdrop) and sprites drawn there: --cpu-mixer leaves
+ *    them all to the video, as where it cannot, --cpu-layers the layers, --cpu-sprites the sprites; --gpu-check
+ *    has both draw them and compares the GPU's frames, read back, with the video's, pixel for pixel, in
+ *    outrunners.log.
  *
  *    Controls (the cabinet's player 1; player 2 on the second game controller):
  *      left, right arrows             the wheel (it comes back to the centre when let go)
@@ -69,8 +79,7 @@
 #include "s32/program.h"
 #include "s32/script.h"
 #include "s32/video.h"
-#include "sound/chips.h"
-#include "s32/multipcm.h"    /* (MULTIPCM_CATEGORIES: SOUND's gains) */
+#include "sound/output.h"
 #include "game/assets.h"
 #ifndef ORUNNERS_HANDHELD    /* (a device makes nothing from the ROM set: its pack comes with the game) */
 #include "first_run.h"
@@ -96,7 +105,9 @@
 #include "port_sdl.h"           /* SDL 3; or its names over a device's own SDL 2 (sdl2_layer.h) */
 #ifndef ORUNNERS_SDL2_LAYER
 #include <SDL3/SDL_main.h>      /* (the program's start as each platform has it: WinMain, Android's activity) */
+#include "gl_present.h"         /* (SMOOTH's and CRT's shader, on SDL 3's GL renderers) */
 #endif
+#include "gl_mixer.h"           /* (the frames mixed on the GPU: SDL 3's GL renderers, SDL 2's OpenGL ES one) */
 
 #ifdef __SWITCH__
 #include <switch.h>        /* romfsInit: the game's own files, its .nro's or .nsp's */
@@ -182,8 +193,9 @@ static void android_multicast_lock(bool wanted);
 #endif
 #define BACKUP_RAM_SIZE     0xfa
 
-#define USAGE "Usage: orunners [--script FILE [--fast]] [--hashes FILE] [--video-hashes FILE] [--sound-hashes FILE]" \
-	" [--assets FILE] [--game SET] [--prepare --game SET]"
+#define USAGE "Usage: orunners [--script FILE [--fast]] [--hashes FILE] [--video-hashes FILE] [--sound-hashes FILE] [--frame-hashes FILE]" \
+	" [--assets FILE] [--game SET] [--prepare --game SET] [--cpu-mixer | --cpu-layers | --cpu-sprites | --gpu-check]" \
+	" [--actions FILE]"
 #define PREPARE_NO_SET      2          /* --prepare's end without --game */
 #define PREPARE_NOT_TAKEN   3          /* --prepare's end with a set the assets could not come out of */
 
@@ -200,6 +212,8 @@ static bool smooth;                   /* the arcade's F3: smooth pixels (the con
 #endif
 static uint64_t next_frame;           /* performance counter value the next frame waits for */
 static bool vsync_on;                 /* the renderer shows each frame at the screen's refresh (apply_vsync) */
+static int screen_paced;              /* VSYNC on a screen at 60 Hz or a multiple of it: the refreshes a frame stays,
+                                         whose pace the game takes; 0: the clock paces the frames (wait_for_frame) */
 static char eeprom_path[1024];
 static char backup_ram_path[1024];
 static uint8_t backup_ram_saved[BACKUP_RAM_SIZE];    /* as the board's memory had it when it was saved or loaded */
@@ -208,6 +222,19 @@ static bool fast;
 static FILE *hashes;
 static FILE *video_hashes;
 static FILE *sound_hashes;
+static FILE *frame_hashes;          /* --frame-hashes: each frame as the window shows it (the GPU's read back) */
+static uint64_t shown_hash;
+static bool gpu_mixer;              /* the frames mixed on the GPU (gl_mixer.c); the video draws their layers */
+static bool cpu_mixer;              /* --cpu-mixer: the video mixes them, as where the GPU cannot */
+static bool gpu_layers;             /* the layers drawn on the GPU too (gl_mixer_draws_layers) */
+static bool cpu_layers;             /* --cpu-layers: the video draws them */
+static bool gpu_sprites;            /* the sprites drawn on the GPU too (gl_mixer_draws_sprites) */
+static bool cpu_sprites;            /* --cpu-sprites: the video draws them */
+static bool gpu_check;              /* --gpu-check: both mix them, and the GPU's is read back and compared */
+static uint64_t gpu_checked, gpu_frames_differing, gpu_pixels_differing;
+static bool gpu_mixed[2];           /* a screen's last frame the GPU's, at gpu_places in the texture */
+static SDL_Rect gpu_places[2];
+static int gpu_firsts[2];           /* the frame's column at the place's left */
 
 /* The wheels and pedals as the keyboard leaves them, frame to frame */
 static int wheel[PLAYERS] = { WHEEL_CENTRE, WHEEL_CENTRE };
@@ -612,14 +639,18 @@ static int pause_widths[2];
 
 static const SDL_Rect side_map_source = { S32_VIDEO_MAX_WIDTH, S32_VIDEO_HEIGHT, SIDE_MAP_WIDTH, S32_VIDEO_HEIGHT };
 
+static bool draw_on_gpu(const SDL_Rect *place, int first, const s32_mixing *mixing);
+
 static void upload_side_map(void)
 {
 	int width = 0;
 	const uint32_t *pixels = s32_video_frame(1, &width);
+	const int first = width > SIDE_MAP_WIDTH ? (width - SIDE_MAP_WIDTH) / 2 : 0;    /* (the middle of a WIDE frame) */
+	const s32_mixing *const mixing = s32_video_mixing(1);
 
-	if (width > SIDE_MAP_WIDTH)
-		pixels += (width - SIDE_MAP_WIDTH) / 2;    /* (the middle of a WIDE frame) */
-	SDL_UpdateTexture(texture, &side_map_source, pixels, S32_VIDEO_MAX_WIDTH * (int)sizeof(uint32_t));
+	if (gpu_mixer && mixing->mixed && !mixing->black && draw_on_gpu(&side_map_source, first, mixing))
+		return;
+	SDL_UpdateTexture(texture, &side_map_source, pixels + first, S32_VIDEO_MAX_WIDTH * (int)sizeof(uint32_t));
 }
 
 /* And filling the room under the picture, behind the controls (Sebas: none of it black): as large as it
@@ -718,21 +749,46 @@ static void draw_fps(const SDL_Rect *shown)
 #endif
 
 /* VSYNC: the renderer shows each frame at the screen's refresh, unless the frames run as fast as they can
-   (--fast). The game keeps its own pace, 60 frames a second (wait_for_frame): a faster screen (120 Hz) shows
-   each frame twice */
+   (--fast). On a screen within half a percent of 60 Hz or a multiple of it (59.94, 119.88, 120 Hz) each frame
+   stays as many refreshes, and the screen paces the game (screen_paced): no frame left out, none shown twice
+   more than the others, and the sound follows (sound_follows_screen). On another (75, 144 Hz) the game keeps
+   its own pace, 60 frames a second by the clock (wait_for_frame), and the screen shows them as they come. Again
+   each second, the window may have gone to another screen */
 static void apply_vsync(void)
 {
 #ifndef ORUNNERS_HANDHELD
-	const bool wanted = VSYNC && !fast;
+	static int interval = -1;
+	static float shown_hz;
+	const SDL_DisplayMode *const mode = window ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : NULL;
+	const float hz = mode ? mode->refresh_rate : 0.0f;
+	const int refreshes = (int)(hz / S32_FRAME_RATE + 0.5f);
+	int wanted = 0, paced = 0;
 
-	if (renderer && wanted != vsync_on)
+	if (VSYNC && !fast)
 	{
-		const SDL_DisplayMode *mode;
-
-		vsync_on = SDL_SetRenderVSync(renderer, wanted ? 1 : 0) ? wanted : false;
-		if (vsync_on && (mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window))) != NULL)
-			fprintf(stderr, "vsync: on, the screen at %.2f Hz\n", mode->refresh_rate);
+		wanted = 1;
+		if (refreshes >= 1 && refreshes <= 4
+			&& SDL_fabsf(hz - (float)(refreshes * S32_FRAME_RATE)) <= (float)(refreshes * S32_FRAME_RATE) * 0.005f)
+			wanted = paced = refreshes;
 	}
+	if (!renderer || (wanted == interval && hz == shown_hz))
+		return;
+	interval = wanted;
+	shown_hz = hz;
+	if (wanted > 1 && !SDL_SetRenderVSync(renderer, wanted))
+	{
+		wanted = 1;    /* (the renderer takes no interval but each refresh: the clock paces the frames) */
+		paced = 0;
+	}
+	vsync_on = SDL_SetRenderVSync(renderer, wanted) && wanted != 0;
+	screen_paced = vsync_on ? paced : 0;
+	if (audio && !screen_paced)
+		SDL_SetAudioStreamFrequencyRatio(audio, 1.0f);
+	if (vsync_on)
+		fprintf(stderr, screen_paced ? "vsync: on, the screen at %.2f Hz paces the frames, %d refreshes each\n"
+			: "vsync: on, the screen at %.2f Hz, the frames at the clock's pace\n", hz, screen_paced);
+	else
+		fprintf(stderr, "vsync: off\n");
 #endif
 }
 
@@ -744,7 +800,7 @@ static uint64_t first_frame_done;   /* the performance counter at the end of the
    sound, keep their 60 a second, a frame left out now and then */
 static bool frame_behind(void)
 {
-	const bool behind = vsync_on
+	const bool behind = vsync_on && !screen_paced
 		&& SDL_GetPerformanceCounter() > next_frame + SDL_GetPerformanceFrequency() / S32_FRAME_RATE;
 
 	frames_left_out += behind ? 1u : 0u;
@@ -758,6 +814,7 @@ static void present(SDL_Rect source)
 	const int kind = pixels_kind();
 	SDL_Rect shown[2], from[2];
 	SDL_FRect a, b;    /* (a rectangle of those as SDL 3 draws with it) */
+	bool shader_drawn = false;
 	int pictures = 1;
 	int out_width = 0, out_height = 0;
 	double scale;
@@ -816,7 +873,19 @@ static void present(SDL_Rect source)
 	SDL_SetTextureScaleMode(texture, kind == 2 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 	SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);    /* (the bars black: draw_fps leaves its letters' yellow, issue 69) */
 	SDL_RenderClear(renderer);
-	if (kind == 1 || kind == 3)
+#ifndef ORUNNERS_SDL2_LAYER
+	if ((kind == 1 || kind == 3) && gl_present_open(renderer))
+	{
+		/* SMOOTH and CRT through the GPU's shader, each pixel at once (gl_present.c) */
+		shader_drawn = true;
+		for (int picture = 0; picture < pictures; picture++)
+			shader_drawn = gl_present_draw(renderer, texture, &from[picture], &shown[picture], picture == 1,
+				kind == 3 ? GL_PRESENT_CRT : GL_PRESENT_SMOOTH) && shader_drawn;
+	}
+#endif
+	if (shader_drawn)
+		;
+	else if (kind == 1 || kind == 3)
 	{
 		const int times = SDL_max(1, (int)scale);
 		SDL_Rect whole = { 0, 0, source.w * times, source.h * times };
@@ -1090,6 +1159,159 @@ static const uint32_t *with_controls(const uint32_t *pixels)
 }
 #endif
 
+/* Where the frame about to be drawn is mixed: on the GPU, but for the frames' hashes, which are the video's */
+static void choose_mix_place(void)
+{
+	const bool here = !gpu_mixer || video_hashes;
+
+	const s32_mix_place place = here ? S32_MIX_HERE : (gpu_check ? S32_MIX_BOTH : S32_MIX_ELSEWHERE);
+
+	s32_video_mix_place(place);
+	s32_video_layers_elsewhere(gpu_layers);
+	s32_video_sprites_place(gpu_sprites ? place : S32_MIX_HERE);
+}
+
+/* --gpu-check: the frame the GPU mixed into 'place', read back, against the video's */
+static void check_gpu_frame(const SDL_Rect *place, int first, const s32_mixing *mixing)
+{
+	static uint32_t read[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];
+	int width = 0;
+	const uint32_t *const video_frame = s32_video_frame(mixing->screen, &width);
+	uint64_t differing = 0;
+
+	if (!gl_mixer_read(renderer, texture, place, read, place->w))
+	{
+		fprintf(stderr, "gpu check: frame %" PRIu32 " not read back\n", mixing->frame);
+		return;
+	}
+	for (int y = 0; y < place->h; y++)
+		for (int x = 0; x < place->w; x++)
+		{
+			const uint32_t expected = video_frame[y * S32_VIDEO_MAX_WIDTH + first + x] & 0xFFFFFFu;
+			const uint32_t got = read[y * place->w + x];
+
+			if (got == expected)
+				continue;
+			if (differing == 0 && gpu_frames_differing < 40)
+				fprintf(stderr, "gpu check: frame %" PRIu32 ", screen %d, the first at column %d row %d: %06X, the "
+					"GPU's %06X\n", mixing->frame, mixing->screen, first + x, y, (unsigned)expected, (unsigned)got);
+			differing++;
+		}
+	gpu_checked++;
+	if (differing)
+	{
+		gpu_frames_differing++;
+		gpu_pixels_differing += differing;
+		if (gpu_frames_differing <= 40)
+			fprintf(stderr, "gpu check: frame %" PRIu32 ", screen %d: %" PRIu64 " pixels differ\n", mixing->frame,
+				mixing->screen, differing);
+	}
+}
+
+/* A screen's frame mixed on the GPU into 'place' of the texture, the frame's column 'first' at its left */
+static bool draw_on_gpu(const SDL_Rect *place, int first, const s32_mixing *mixing)
+{
+	if (!gl_mixer_draw(renderer, texture, place, first, mixing))
+	{
+		fprintf(stderr, "gl: a frame not mixed on the GPU: the CPU mixes them from the next on\n");
+		gpu_mixer = false;
+		return false;
+	}
+	if (gpu_check)
+		check_gpu_frame(place, first, mixing);
+	return true;
+}
+
+#ifdef ORUNNERS_CONSOLE
+/* A screen's last frame as the window shows it, into 'pixels': the video's, or the GPU's read back from the
+   texture (the columns the window shows; the others black) */
+static void last_frame(int screen, uint32_t *pixels, int *width)
+{
+	memcpy(pixels, s32_video_frame(screen, width), S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT * sizeof(uint32_t));
+	if (gpu_mixed[screen] && !gpu_check)
+	{
+		memset(pixels, 0, S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT * sizeof(uint32_t));
+		gl_mixer_read(renderer, texture, &gpu_places[screen], pixels + gpu_firsts[screen], S32_VIDEO_MAX_WIDTH);
+	}
+}
+#endif
+
+#ifndef ORUNNERS_SDL2_LAYER
+/* The window's renderer: SDL 3's GL one where the frames' mixing and SMOOTH's and CRT's shaders can be (gl_mixer.c,
+   gl_present.c), OpenGL's on Windows (SDL's first is Direct3D 11's) and OpenGL ES 3's on the Switch, Android and
+   ARM's Linux (SDL's GLES renderer asks for OpenGL ES 2 unless asked for more; where there is no OpenGL ES 3, as on
+   a Raspberry Pi 3, SDL's first); elsewhere SDL's first that works, else its software one. SDL_RENDER_DRIVER,
+   where it is set, chooses */
+static SDL_Renderer *create_renderer(void)
+{
+#if defined(SDL_PLATFORM_WINDOWS)
+	const char *preferred = "opengl";
+#elif defined(__SWITCH__) || defined(__ANDROID__) || (defined(__linux__) && (defined(__aarch64__) || defined(__arm__)))
+	const char *preferred = "opengles2";
+#else
+	const char *preferred = NULL;
+#endif
+	const char *const asked = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+	SDL_Renderer *created = NULL;
+
+	if (asked && *asked)
+		preferred = strchr(asked, ',') ? NULL : asked;    /* (a list: SDL's own choosing) */
+	if (preferred && strcmp(preferred, "opengles2") == 0)
+	{
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+		created = SDL_CreateRenderer(window, preferred);
+		if (!created)
+			SDL_GL_ResetAttributes();
+	}
+	else if (preferred)
+		created = SDL_CreateRenderer(window, preferred);
+	if (!created)
+		created = SDL_CreateRenderer(window, NULL);
+	if (!created)
+		created = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
+	return created;
+}
+#else
+/* The window's renderer: SDL 2's OpenGL ES one, on the OpenGL ES 3 context the window was made for (the frames
+   mixed on the GPU, gl_mixer.c), else on its OpenGL ES 2; else SDL's first that works, else its software one */
+static SDL_Renderer *create_renderer(void)
+{
+	SDL_Renderer *created = SDL_CreateRenderer(window, "opengles2");
+
+	if (!created)
+	{
+		SDL_GL_ResetAttributes();
+		created = SDL_CreateRenderer(window, "opengles2");
+	}
+	if (!created)
+		created = SDL_CreateRenderer(window, NULL);
+	return created ? created : SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
+}
+#endif
+
+/* What a screen shows, into the frame's hash (--frame-hashes): its colours row by row, the GPU's read back */
+static void hash_shown(bool gpu, const SDL_Rect *place, const uint32_t *pixels)
+{
+	static uint32_t read[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];
+
+	if (gpu)
+	{
+		if (!gl_mixer_read(renderer, texture, place, read, S32_VIDEO_MAX_WIDTH))
+			memset(read, 0, sizeof(read));
+		pixels = read;
+	}
+	for (int y = 0; y < place->h; y++)
+		for (int x = 0; x < place->w; x++)
+		{
+			const uint32_t colour = pixels[(size_t)y * S32_VIDEO_MAX_WIDTH + (size_t)x] & 0xffffff;
+
+			for (int shift = 0; shift < 24; shift += 8)
+				shown_hash = (shown_hash ^ ((colour >> shift) & 0xff)) * 0x100000001b3ull;
+		}
+}
+
 /* The frames drawn into the window */
 static void show_screens(void)
 {
@@ -1097,19 +1319,29 @@ static void show_screens(void)
 	const int shown = screens_shown();
 	const bool stacked = screens_stacked();
 
+	shown_hash = 0xcbf29ce484222325ull;
 	/* each screen into the texture: the left one at its top left, the right one beside it or under it; with
 	   WIDE 16:9 a frame of 416 pixels loses 9 at each side (20:9's 496 are shown whole), one of 320 sits between
-	   black bars */
-	for (int screen = 0; screen < shown; screen++)
+	   black bars. A frame the GPU mixes goes into its place there, and the CPU's pictures over a frame (OPTIONS >
+	   CONTROLS's) are put over it read back */
+	for (int screen = 0; screen < 2; screen++)
 	{
 		static uint32_t bars[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];    /* (black) */
 		int width = 0;
-		const uint32_t *pixels = s32_video_frame(screen, &width);
+		const uint32_t *pixels = screen < shown ? s32_video_frame(screen, &width) : NULL;
+		bool gpu = false;    /* (the frame mixed on the GPU, into the texture) */
+		const s32_mixing *const mixing = s32_video_mixing(screen);
+
+		gpu_mixed[screen] = false;
+		if (screen >= shown)
+			continue;
+		gpu = gpu_mixer && mixing->mixed && !mixing->black;
 #ifdef ORUNNERS_CONSOLE
 		if (pause_shown)
 		{
 			pixels = pause_pixels[screen];    /* (the pause's picture) */
 			width = pause_widths[screen];
+			gpu = false;
 		}
 #endif
 #ifdef ORUNNERS_CONSOLE
@@ -1118,32 +1350,50 @@ static void show_screens(void)
 		const int cell = width;    /* (the arcade: the board's frame as it is, 320 or 416) */
 #endif
 		SDL_Rect place;
-
-#ifdef ORUNNERS_CONSOLE
-		int ignored_x, ignored_y;
-
-		if (screen == 0 && prompt_sheet && console_controls_place(0, &ignored_x, &ignored_y))
-			pixels = with_controls(pixels);    /* (OPTIONS > CONTROLS: the keys' and buttons' pictures) */
-		if (screen == 0 && console_splash_shown())
-		{
-			console_draw_splash(controls_picture, width);    /* (the ChevimanPorts splash, over the black) */
-			pixels = controls_picture;
-		}
-#endif
+		int first = 0;
 
 		place.x = stacked ? 0 : screen * cell;
 		place.y = stacked ? screen * S32_VIDEO_HEIGHT : 0;
 		place.w = cell;
 		place.h = S32_VIDEO_HEIGHT;
 		if (width > cell)
-			pixels += (width - cell) / 2;    /* (the middle of a wider frame) */
+			first = (width - cell) / 2;    /* (the middle of a wider frame) */
 		else if (width < cell)
 		{
 			SDL_UpdateTexture(texture, &place, bars, S32_VIDEO_MAX_WIDTH * (int)sizeof(uint32_t));
 			place.x += (cell - width) / 2;
 			place.w = width;
 		}
-		SDL_UpdateTexture(texture, &place, pixels, S32_VIDEO_MAX_WIDTH * (int)sizeof(uint32_t));
+
+#ifdef ORUNNERS_CONSOLE
+		int ignored_x, ignored_y;
+
+		if (screen == 0 && console_splash_shown())
+		{
+			console_draw_splash(controls_picture, width);    /* (the ChevimanPorts splash, over the black) */
+			pixels = controls_picture;
+			gpu = false;
+		}
+		else if (screen == 0 && prompt_sheet && console_controls_place(0, &ignored_x, &ignored_y))
+		{
+			static uint32_t read_back[S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];
+
+			if (gpu && draw_on_gpu(&place, first, mixing)
+				&& gl_mixer_read(renderer, texture, &place, read_back + first, S32_VIDEO_MAX_WIDTH))
+				pixels = read_back;
+			pixels = with_controls(pixels);    /* (OPTIONS > CONTROLS: the keys' and buttons' pictures) */
+			gpu = false;
+		}
+#endif
+		if (gpu)
+			gpu = draw_on_gpu(&place, first, mixing);
+		gpu_mixed[screen] = gpu;
+		gpu_places[screen] = place;
+		gpu_firsts[screen] = first;
+		if (!gpu)
+			SDL_UpdateTexture(texture, &place, pixels + first, S32_VIDEO_MAX_WIDTH * (int)sizeof(uint32_t));
+		if (frame_hashes)
+			hash_shown(gpu, &place, pixels + first);
 		source.w = stacked ? cell : source.w + cell;
 		source.h = stacked ? source.h + S32_VIDEO_HEIGHT : S32_VIDEO_HEIGHT;
 	}
@@ -1151,6 +1401,8 @@ static void show_screens(void)
 	if (console_side_map_shown())
 		upload_side_map();
 #endif
+	if (frame_hashes)
+		fprintf(frame_hashes, "%" PRIu64 " %016" PRIx64 "\n", program_frames(), shown_hash);
 	present(source);
 }
 
@@ -1187,12 +1439,14 @@ static void on_frame_shown(void)
 	skipped_in_row = 0;
 #endif
 
+	choose_mix_place();
 	s32_video_draw_frame();
 	drawn = SDL_GetPerformanceCounter();
 	show_screens();
 	pace_video += drawn - start;
 	pace_showing += SDL_GetPerformanceCounter() - drawn;
 #else
+	choose_mix_place();
 	s32_video_draw_frame();
 	show_screens();
 #endif
@@ -1250,13 +1504,13 @@ static void save_window_settings(void)
 	fprintf(output, "window_scale=%d\nfull_screen=%d\npixels=%s\nwide=%d\nvsync=%d\ntwo_players=%s\nvolume=%d\n"
 		"music_volume=%d\neffects_volume=%d\nvoice_volume=%d\n"
 		"name=%s\nfps=%d\ndead_zone=%d\nsensitivity=%d\nwheel_rotation=%d\nsteering_speed=%d\ncentring=%d\n"
-		"vibration=%d\ntyre_slip=%d\nphone_vibration=%d\nboth_radios=%d\nall_songs=%d\n",
+		"vibration=%d\ntyre_slip=%d\nphone_vibration=%d\nboth_radios=%d\nall_songs=%d\nroom_code=%d\n",
 		settings->window_scale, settings->full_screen, pixel_names[settings->pixels], settings->wide, settings->vsync,
 		settings->vertical ? "vertical" : "horizontal", settings->volume, settings->music_volume,
 		settings->effects_volume, settings->voice_volume, settings->name, settings->fps,
 		settings->dead_zone, settings->sensitivity, settings->wheel_rotation, settings->steering_speed,
 		settings->centring, settings->vibration, settings->tyre_slip, settings->phone_vibration, settings->both_radios,
-		settings->all_songs);
+		settings->all_songs, settings->room_code);
 	fclose(output);
 }
 
@@ -1312,6 +1566,8 @@ static void load_window_settings(void)
 			settings->both_radios = number != 0;
 		else if (sscanf(line, "all_songs=%d", &number) == 1)
 			settings->all_songs = number != 0;    /* (SOUND's MUSIC BUTTON: 1 ALL SONGS, 0 ARCADE) */
+		else if (sscanf(line, "room_code=%d", &number) == 1)
+			settings->room_code = number != 0;    /* (NETWORK's ROOM CODE, issue 33) */
 		else if (sscanf(line, "dead_zone=%d", &number) == 1 && number >= 0 && number <= DEAD_ZONE_MOST)
 			settings->dead_zone = number / DEAD_ZONE_STEP * DEAD_ZONE_STEP;
 		else if (sscanf(line, "sensitivity=%d", &number) == 1 && number >= 1 && number <= STEERING_LEVELS)
@@ -1832,6 +2088,49 @@ static bool holds(int player, SDL_Gamepad *pad, int control)
 }
 #endif
 
+#ifdef ORUNNERS_CONSOLE
+/* --actions (with --script): the console's menu actions, a line each, as orunners_console_headless takes them: the
+   frame, then up, down, left, right, accept, back or start ('#' starts a comment) */
+#define MAX_SCRIPTED_ACTIONS 4096
+
+static struct
+{
+	uint64_t frame;
+	uint32_t action;
+} scripted_actions[MAX_SCRIPTED_ACTIONS];
+static size_t scripted_action_count;
+
+static bool load_scripted_actions(const char *path)
+{
+	static const char *const names[ACTIONS] = { "up", "down", "left", "right", "accept", "back", "start" };
+	char line[256], name[32];
+	unsigned long long frame;
+	FILE *input = fopen(path, "r");
+
+	if (!input)
+		return false;
+	while (fgets(line, sizeof(line), input) && scripted_action_count < MAX_SCRIPTED_ACTIONS)
+	{
+		int action;
+
+		if (line[0] == '#' || sscanf(line, "%llu %31s", &frame, name) != 2)
+			continue;
+		for (action = 0; action < ACTIONS && strcmp(name, names[action]) != 0; action++)
+			;
+		if (action == ACTIONS)
+		{
+			fclose(input);
+			return false;
+		}
+		scripted_actions[scripted_action_count].frame = frame;
+		scripted_actions[scripted_action_count].action = ACTION_BIT(action);
+		scripted_action_count++;
+	}
+	fclose(input);
+	return true;
+}
+#endif
+
 static void on_controls_update(void)
 {
 	const bool *keys;
@@ -1845,16 +2144,20 @@ static void on_controls_update(void)
 #ifdef ORUNNERS_CONSOLE
 	{
 		/* OPTIONS > SOUND's MUSIC, EFFECTS and VOICE as they are now (issue 57) */
-		double fm;
-		int32_t pcm[MULTIPCM_CATEGORIES];
+		int32_t gains[SOUND_CATEGORIES];
 
-		console_sound_gains(&fm, pcm);
-		sound_chips_set_gains(fm, pcm);
+		console_sound_gains(gains);
+		sound_set_gains(gains);
 	}
 #endif
 	if (script)
 	{
 		s32_script_apply(script, s32_board.frame);
+#ifdef ORUNNERS_CONSOLE
+		for (size_t index = 0; index < scripted_action_count; index++)
+			if (scripted_actions[index].frame == s32_board.frame)
+				console_actions(scripted_actions[index].action);
+#endif
 		return;
 	}
 #ifdef WHEEL_SETUP
@@ -2048,6 +2351,7 @@ static void make_words_picture(const uint32_t frozen[2][S32_VIDEO_MAX_WIDTH * S3
 	static uint32_t plain[2][S32_VIDEO_MAX_WIDTH * S32_VIDEO_HEIGHT];
 	int width;
 
+	s32_video_mix_place(S32_MIX_HERE);    /* (the words found by the video's frames; the next frame's chosen again) */
 	s32_video_draw_frame();
 	for (int screen = 0; screen < 2; screen++)
 		memcpy(plain[screen], s32_video_frame(screen, &width), sizeof(plain[screen]));
@@ -2091,7 +2395,7 @@ static void run_network_wait(void)
 	if (audio)
 		SDL_PauseAudioStreamDevice(audio);
 	for (int screen = 0; screen < 2; screen++)
-		memcpy(frozen[screen], s32_video_frame(screen, &pause_widths[screen]), sizeof(frozen[screen]));
+		last_frame(screen, frozen[screen], &pause_widths[screen]);
 	make_words_picture(frozen, list, console_network_wait_sprites(list, sizeof(list)));
 	pause_shown = true;
 	while (console_network_waiting())
@@ -2121,7 +2425,7 @@ static void run_pause(void)
 	if (audio)
 		SDL_PauseAudioStreamDevice(audio);
 	for (int screen = 0; screen < 2; screen++)
-		memcpy(frozen[screen], s32_video_frame(screen, &pause_widths[screen]), sizeof(frozen[screen]));
+		last_frame(screen, frozen[screen], &pause_widths[screen]);
 	make_pause_picture(frozen, choice);
 	pause_shown = true;
 	show_screens();
@@ -2170,6 +2474,30 @@ static void wait_for_frame(void)
 	const uint64_t frequency = SDL_GetPerformanceFrequency();
 	uint64_t now = SDL_GetPerformanceCounter();
 
+	/* the screen paces the frames (apply_vsync): its refresh held this one at SDL_RenderPresent. Not when the
+	   frame came in less than half its time (the swap chain filling up, a window the system does not show): the
+	   clock waits for it then */
+	if (screen_paced && now - next_frame >= frequency / (S32_FRAME_RATE * 2))
+	{
+		/* a frame that missed its refresh waits for the next one, half the pace: a machine that misses them
+		   (8 of the last 120 frames) gets the clock's pace back, its late frames left out (frame_behind) */
+		static uint32_t frames, late;
+
+		late += now - next_frame > frequency * 3 / (S32_FRAME_RATE * 2) ? 1u : 0u;
+		if (++frames == 120)
+			frames = late = 0;
+		else if (late == 8)
+		{
+			screen_paced = 0;
+#ifndef ORUNNERS_HANDHELD
+			if (audio)
+				SDL_SetAudioStreamFrequencyRatio(audio, 1.0f);    /* (sound_follows_screen's back to the clock) */
+#endif
+			fprintf(stderr, "vsync: frames late for the screen's refresh, the frames at the clock's pace\n");
+		}
+		next_frame = now;
+		return;
+	}
 	next_frame += frequency / S32_FRAME_RATE;
 	if (now > next_frame + frequency / 4)
 		next_frame = now;    /* far behind (the window was moved, the machine was busy): start over */
@@ -2301,6 +2629,22 @@ static void log_pace(bool work_done)
 }
 #endif
 
+#ifndef ORUNNERS_HANDHELD
+/* The screen paces the frames (apply_vsync): the sound plays at the pace they give it, a little faster or slower
+   as its queue grows or shrinks around 3 frames (by half a percent at most, which no ear hears: 59.94 Hz takes a
+   tenth of one), so that the device neither runs out of it nor falls behind */
+static void sound_follows_screen(void)
+{
+	static float queued;    /* (the queue, smoothed: the device takes it by blocks) */
+	const float wanted = (float)(sound_mix_rate() / S32_FRAME_RATE * 4u * 3u);
+	float ratio;
+
+	queued += ((float)SDL_GetAudioStreamQueued(audio) - queued) / 32.0f;
+	ratio = 1.0f + 0.005f * (queued - wanted) / wanted;
+	SDL_SetAudioStreamFrequencyRatio(audio, ratio < 0.995f ? 0.995f : (ratio > 1.005f ? 1.005f : ratio));
+}
+#endif
+
 static void on_frame_done(void)
 {
 #ifdef ORUNNERS_HANDHELD
@@ -2315,15 +2659,15 @@ static void on_frame_done(void)
 
 	/* (in the headless runs' order: the board's hashes, then the sound) */
 	if (hashes)
-		fprintf(hashes, "%" PRIu64 " %016" PRIx64 "\n", frame, s32_state_hash());
+		fprintf(hashes, "%" PRIu64 " %016" PRIx64 "\n", frame, program_state_hash());
 	if (video_hashes)
 		fprintf(video_hashes, "%" PRIu64 " %016" PRIx64 "\n", frame, s32_video_frame_hash());
 
-	/* the sound board up to the frame's end, then the samples that start before it */
+	/* the sound up to the frame's end, then the samples that start before it */
 	if (s32_board.time_passes)
 		s32_board.time_passes(s32_board.cycles);
-	sound_chips_end_frame(s32_board.cycles);
-	mix = sound_chips_frame_mix(&count);
+	sound_end_frame(s32_board.cycles);
+	mix = sound_frame_mix(&count);
 #ifdef ORUNNERS_CONSOLE
 	if (console_window_settings.volume != 5 && mix)
 	{
@@ -2342,11 +2686,16 @@ static void on_frame_done(void)
 	}
 #endif
 	if (audio && !fast
-		&& (unsigned)SDL_GetAudioStreamQueued(audio) < sound_chips_mix_rate() / S32_FRAME_RATE * 4 * QUEUE_FRAMES_MAX)
+		&& (unsigned)SDL_GetAudioStreamQueued(audio) < sound_mix_rate() / S32_FRAME_RATE * 4 * QUEUE_FRAMES_MAX)
 		SDL_PutAudioStreamData(audio, mix, (int)(count * 2 * sizeof(int16_t)));
+#ifndef ORUNNERS_HANDHELD
+	if (audio && screen_paced && !fast)
+		sound_follows_screen();
+	if (frame % S32_FRAME_RATE == 0)
+		apply_vsync();    /* (the window on another screen) */
+#endif
 	if (sound_hashes)
-		fprintf(sound_hashes, "%" PRIu64 " %016" PRIx64 " %016" PRIx64 "\n", frame, sound_chips_frame_hash(),
-			sound_board_state_hash());
+		fprintf(sound_hashes, "%" PRIu64 " %016" PRIx64 "\n", frame, sound_frame_hash());
 	if (script && s32_script_frames(script) && program_frames() >= s32_script_frames(script))
 		program_stop();
 
@@ -2429,13 +2778,13 @@ static char *base_copy(void)
 static char *saves_folder(void);
 
 /* --prepare --game SET (RecompLauncher's setup step, recomplauncher.json's prepare): the assets out of the ROM
-   set SET into the folder the first run takes them out to, with no window and before SDL starts, how far it
+   set SET into the pack the first run makes, with no window and before SDL starts, how far it
    is on the standard output as the launcher reads it; 0 when they came out, PREPARE_NO_SET without --game,
    PREPARE_NOT_TAKEN with a set they did not come out of (what was wrong, said) */
 static int prepare(int argc, char **argv)
 {
 	const char *set = NULL, *failed;
-	char *base, *saves, folder[1100];
+	char *base, *saves, pack[1100];
 
 	for (int index = 1; index < argc; index++)
 		if (strcmp(argv[index], "--game") == 0 && index + 1 < argc)
@@ -2447,10 +2796,10 @@ static int prepare(int argc, char **argv)
 	}
 	base = base_copy();
 	saves = saves_folder();
-	snprintf(folder, sizeof(folder), "%sassets", saves ? saves : (base ? base : ""));
+	snprintf(pack, sizeof(pack), "%s" ASSETS_PACK, saves ? saves : (base ? base : ""));
 	printf("progress 0.1 Reading the ROM set\n");
 	fflush(stdout);
-	failed = game_assets_extract(set, folder);
+	failed = game_assets_extract(set, pack);
 	SDL_free(base);
 	SDL_free(saves);
 	if (failed)
@@ -2564,44 +2913,33 @@ static void read_mappings_file(void)
 
 /* On macOS, the folder the .app is in (the game's base is the .app's Resources folder: where the player sees
    the game is beside the .app); 0 elsewhere */
-#if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_IOS)
-/* A folder of assets the first run made for another build of the game (its version.txt; extract_assets.py's
-   have none) */
-static bool assets_of_another_version(const char *folder)
+#ifndef ORUNNERS_HANDHELD
+/* A folder of assets a first run of the game's before 2.0 made (its version.txt; extract_assets.py's have none):
+   the first run makes a pack now, and the folder is left as it is */
+static bool first_run_folder(const char *folder)
 {
 	char path[1200];
-	unsigned version = 0;
 	FILE *file;
-	bool other;
 
-	snprintf(path, sizeof(path), "%s/" GAME_ASSETS_VERSION_FILE, folder);
+	snprintf(path, sizeof(path), "%s/version.txt", folder);
 	if ((file = fopen(path, "rb")) == NULL)
 		return false;
-	other = fscanf(file, "%x", &version) != 1 || version != game_assets_version();
 	fclose(file);
-	return other;
+	return true;
 }
 #endif
 
 #ifdef ORUNNERS_IOS
-/* iOS's assets, which its package does not carry: into 'folder', the app's Documents' assets ('documents' with its
-   separator), those the game took out before (of this version), else taken out now of the player's orunners.zip
-   there, as a computer's first run does, with no window. NULL, or what the player is to do */
-static const char *ios_assets(const char *documents, char *folder, size_t size)
+/* iOS's assets, which its package does not carry: the pack 'pack' made out of the player's orunners.zip in the
+   app's Documents ('documents' with its separator), as a computer's first run makes it, with no window. NULL,
+   or what the player is to do */
+static const char *ios_assets(const char *documents, const char *pack)
 {
 	static char problem[600];
-	char source[1100], layout[1200];
+	char source[1100];
 	const char *failed;
 	FILE *probe;
 
-	snprintf(folder, size, "%sassets", documents);
-	snprintf(layout, sizeof(layout), "%s/data/layout.json", folder);
-	if ((probe = fopen(layout, "rb")) != NULL)
-	{
-		fclose(probe);
-		if (!assets_of_another_version(folder))
-			return NULL;
-	}
 	snprintf(source, sizeof(source), "%sorunners.zip", documents);
 	if ((probe = fopen(source, "rb")) == NULL)
 		return "No ROM set: put orunners.zip (MAME's orunners set, World) in this game's folder, in the Files app: "
@@ -2609,8 +2947,8 @@ static const char *ios_assets(const char *documents, char *folder, size_t size)
 			"the device, Files, OutRunners. Then start the game again: its first start takes the assets out of it "
 			"(some seconds).";
 	fclose(probe);
-	fprintf(stderr, "The assets out of %s into %s\n", source, folder);
-	if ((failed = game_assets_extract(source, folder)) == NULL)
+	fprintf(stderr, "The assets out of %s into %s\n", source, pack);
+	if ((failed = game_assets_extract(source, pack)) == NULL)
 		return NULL;
 	snprintf(problem, sizeof(problem), "The assets did not come out of %s: %s", source, failed);
 	return problem;
@@ -2798,7 +3136,7 @@ int main(int argc, char **argv)
 {
 	SDL_AudioSpec wanted;
 	const char *script_path = NULL;
-	const char *hashes_path = NULL, *video_hashes_path = NULL, *sound_hashes_path = NULL;
+	const char *hashes_path = NULL, *video_hashes_path = NULL, *sound_hashes_path = NULL, *frame_hashes_path = NULL;
 	const char *assets_path = NULL;
 	char *base, *saves;
 #ifndef ORUNNERS_HANDHELD
@@ -2816,6 +3154,7 @@ int main(int argc, char **argv)
 	   and SDL no message boxes there) */
 	mkdir(SWITCH_FOLDER, 0777);
 	freopen(SWITCH_FOLDER "/outrunners.log", "w", stderr);
+	setvbuf(stderr, NULL, _IONBF, 0);    /* (all of it, if the game ends badly: newlib's file is buffered) */
 	fprintf(stderr, "OutRunners: starting\n");
 #endif
 #ifdef __ANDROID__
@@ -2898,12 +3237,29 @@ int main(int argc, char **argv)
 			video_hashes_path = argv[++index];
 		else if (strcmp(argv[index], "--sound-hashes") == 0 && index + 1 < argc)
 			sound_hashes_path = argv[++index];
+		else if (strcmp(argv[index], "--frame-hashes") == 0 && index + 1 < argc)
+			frame_hashes_path = argv[++index];
 #ifdef ORUNNERS_HANDHELD
 		else if (strcmp(argv[index], "--pace") == 0)
 			pace_logged = true;
 #endif
 		else if (strcmp(argv[index], "--fast") == 0)
 			fast = true;
+		else if (strcmp(argv[index], "--cpu-mixer") == 0)
+			cpu_mixer = true;
+		else if (strcmp(argv[index], "--cpu-layers") == 0)
+			cpu_layers = true;
+		else if (strcmp(argv[index], "--cpu-sprites") == 0)
+			cpu_sprites = true;
+		else if (strcmp(argv[index], "--gpu-check") == 0)
+			gpu_check = true;
+#ifdef ORUNNERS_CONSOLE
+		else if (strcmp(argv[index], "--actions") == 0 && index + 1 < argc)
+		{
+			if (!load_scripted_actions(argv[++index]))
+				return fail("The actions file cannot be read.", argv[index]);
+		}
+#endif
 		else if (strcmp(argv[index], "--assets") == 0 && index + 1 < argc)
 			assets_path = argv[++index];
 #ifndef ORUNNERS_HANDHELD
@@ -2925,9 +3281,12 @@ int main(int argc, char **argv)
 	hashes = open_hashes(hashes_path);
 	video_hashes = open_hashes(video_hashes_path);
 	sound_hashes = open_hashes(sound_hashes_path);
+	frame_hashes = open_hashes(frame_hashes_path);
 	if ((hashes_path && !hashes) || (video_hashes_path && !video_hashes) || (sound_hashes_path && !sound_hashes))
 		return fail("A hash file cannot be written.", hashes_path && !hashes ? hashes_path
 			: (video_hashes_path && !video_hashes ? video_hashes_path : sound_hashes_path));
+	if (frame_hashes_path && !frame_hashes)
+		return fail("A hash file cannot be written.", frame_hashes_path);
 
 #ifdef __SWITCH__
 	base = SDL_strdup("romfs:/");    /* (what comes with the game: the pack and the pictures) */
@@ -2975,29 +3334,30 @@ int main(int argc, char **argv)
 	}
 #else
 	{
-		/* the folder of the game's assets: --assets, else beside the executable, beside the .app on macOS, in
-		   the folder of what the game keeps, or in the current folder; with none, the first run's, in the
-		   folder of what the game keeps */
-		char beside_app[1024], folder[1100], layout[1200];
+		/* the game's assets: --assets (a pack or a folder), else the pack the game made itself (its first run's,
+		   or one written from a folder) in the folder of what it keeps; else a pack beside the executable,
+		   beside the .app on macOS, in the folder of what the game keeps or in the current folder, or there a
+		   folder extract_assets.py wrote; with none, the first run's pack, in the folder of what the game keeps */
+		char beside_app[1024], folder[1100], layout[1200], own_pack[1100];
 		const char *places[4];
 		const char *found = assets_path;
 		const char *problem;
 		size_t count = 0;
-		bool stale = false;
 		bool pack = false;
 		bool loaded = false;
-#if defined(ORUNNERS_CONSOLE) && !defined(ORUNNERS_HANDHELD)
-		char own_pack[1100];
 
-		/* the pack the game wrote itself beside the folder of what it keeps (below), first: one of another
-		   build, after an update (issue 37: "of another version of the game" for good), is removed, and written
-		   again from the assets' folder, or from the first run's again where that folder is another build's
-		   too */
+#if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_IOS)
+		/* (a pack the first run of another build made, after an update, is refused: issue 37, "of another
+		   version of the game", for good; a device's comes with the game) */
+		assets_pack_expect(game_assets_version());
+#endif
 		snprintf(own_pack, sizeof(own_pack), "%s" ASSETS_PACK, saves ? saves : (base ? base : ""));
+#if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_IOS)
 		if (!found)
 		{
 			FILE *probe = fopen(own_pack, "rb");
 
+			/* (one of another build is removed, and made again below) */
 			if (probe)
 			{
 				fclose(probe);
@@ -3038,40 +3398,32 @@ int main(int argc, char **argv)
 #ifndef ORUNNERS_HANDHELD
 			snprintf(folder, sizeof(folder), "%sassets", places[place]);
 			snprintf(layout, sizeof(layout), "%s/data/layout.json", folder);
-			if ((probe = fopen(layout, "rb")) != NULL)
-			{
+			if ((probe = fopen(layout, "rb")) != NULL && !first_run_folder(folder))
+				found = folder;    /* (extract_assets.py's: the one of an earlier build's first run is left) */
+			if (probe)
 				fclose(probe);
-				found = folder;
-				if (assets_of_another_version(folder))
-				{
-					stale = true;    /* (the first run's, before an update: taken out again there) */
-					break;
-				}
-			}
 #endif
 		}
 #ifdef ORUNNERS_HANDHELD
 		(void)layout;
-		(void)stale;
 #ifdef ORUNNERS_IOS
 		if (!found)
 		{
-			/* (iOS's package carries none: those the game takes out of the player's orunners.zip, ios_assets) */
-			const char *missing = ios_assets(saves ? saves : "", folder, sizeof(folder));
+			/* (iOS's package carries none: the game makes it out of the player's orunners.zip, ios_assets) */
+			const char *missing = ios_assets(saves ? saves : "", own_pack);
 
 			if (missing)
 				return fail("The game's assets are missing.", missing);
-			found = folder;
+			found = own_pack;
+			pack = true;
 		}
 #endif
 		if (!found)
 			return fail("The game's assets are missing.", ASSETS_PACK);
 #else
-		if (!found || stale)
+		if (!found)
 		{
-			if (!stale)
-				snprintf(folder, sizeof(folder), "%sassets", saves ? saves : (base ? base : ""));
-			if (!first_run(TITLE, base, saves, folder, set_path))
+			if (!first_run(TITLE, base, saves, own_pack, set_path))
 			{
 				/* (the window closed before a ROM set came) */
 				SDL_free(base);
@@ -3079,23 +3431,22 @@ int main(int argc, char **argv)
 				SDL_Quit();
 				return 0;
 			}
-			found = folder;
+			found = own_pack;
+			pack = true;
 		}
 #endif
 		if (!loaded && (problem = pack || (assets_path && strstr(assets_path, ".assets")) ? assets_load_pack(found) : assets_load(found)) != NULL)
 			return fail("The game's assets cannot be read.", problem);
 #if defined(ORUNNERS_CONSOLE) && !defined(ORUNNERS_HANDHELD)
-		if (!pack)
+		if (!pack && !(assets_path && strstr(assets_path, ".assets")))
 		{
 			/* the pack the devices take (Anbernic's handhelds: beside their game), beside the folder, once */
-			char pack_path[1100];
 			FILE *probe;
 
-			snprintf(pack_path, sizeof(pack_path), "%s" ASSETS_PACK, saves ? saves : (base ? base : ""));
-			if ((probe = fopen(pack_path, "rb")) != NULL)
+			if ((probe = fopen(own_pack, "rb")) != NULL)
 				fclose(probe);
-			else if ((problem = assets_pack_write(pack_path)) != NULL)
-				fprintf(stderr, "%s: %s\n", pack_path, problem);
+			else if ((problem = assets_pack_write(own_pack)) != NULL)
+				fprintf(stderr, "%s: %s\n", own_pack, problem);
 		}
 #endif
 	}
@@ -3112,6 +3463,19 @@ int main(int argc, char **argv)
 	/* (the whole screen at its own pixels (HIGH_PIXEL_DENSITY), the status bar hidden (BORDERLESS)) */
 	window = SDL_CreateWindow(TITLE, 1280, 720, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS
 		| SDL_WINDOW_HIGH_PIXEL_DENSITY);
+#elif defined(ORUNNERS_HANDHELD) && defined(ORUNNERS_SDL2_LAYER)
+	/* (SDL 3's full screen: the desktop's mode. OPENGL, and OpenGL ES 3 asked first: SDL 2's OpenGL ES renderer keeps
+	   the context the window asked for, and its EGL surface is chosen for that one; the frames mixed on the GPU need
+	   OpenGL ES 3. Where the system has none, the window as before, its renderer on OpenGL ES 2) */
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+	window = SDL_CreateWindow(TITLE, 640, 480, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_OPENGL);
+	if (!window)
+	{
+		SDL_GL_ResetAttributes();
+		window = SDL_CreateWindow(TITLE, 640, 480, SDL_WINDOW_FULLSCREEN);
+	}
 #elif defined(ORUNNERS_HANDHELD)
 	window = SDL_CreateWindow(TITLE, 640, 480, SDL_WINDOW_FULLSCREEN);    /* (SDL 3's full screen: the desktop's mode) */
 #else
@@ -3126,9 +3490,7 @@ int main(int argc, char **argv)
 	if (window)
 		apply_window_settings();
 #endif
-	renderer = window ? SDL_CreateRenderer(window, NULL) : NULL;    /* (SDL 3's first that works: Direct3D 11 on Windows) */
-	if (window && !renderer)
-		renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
+	renderer = window ? create_renderer() : NULL;
 	texture = renderer ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
 		2 * S32_VIDEO_MAX_WIDTH, 2 * S32_VIDEO_HEIGHT) : NULL;    /* (room for two screens, either way) */
 	if (!texture)
@@ -3147,6 +3509,13 @@ int main(int argc, char **argv)
 			SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
 	}
 #endif
+	gpu_mixer = !cpu_mixer && gl_mixer_open(renderer);
+	gpu_layers = gpu_mixer && !cpu_layers && gl_mixer_draws_layers();
+	gpu_sprites = gpu_mixer && !cpu_sprites && gl_mixer_draws_sprites();
+	gpu_check = gpu_check && gpu_mixer;
+	if (gpu_mixer)
+		fprintf(stderr, "gl: the layers drawn %s, the sprites %s\n", gpu_layers ? "on the GPU" : "by the CPU",
+			gpu_sprites ? "on the GPU" : "by the CPU");
 #ifdef ORUNNERS_TOUCH
 #ifdef SDL_PLATFORM_IOS
 	touch_open(renderer, SDL_GetBasePath() ? SDL_GetBasePath() : "");    /* (iOS's letters: in the app's bundle) */
@@ -3155,10 +3524,10 @@ int main(int argc, char **argv)
 #endif
 #endif
 
-	/* the mix at the YM3438's rate into a stream on the default device, which SDL takes to the device's; the
+	/* the mix at the sampler's rate into a stream on the default device, which SDL takes to the device's; the
 	   device asked for 1024 samples at a time, as on SDL 2 */
 	SDL_zero(wanted);
-	wanted.freq = (int)sound_chips_mix_rate();
+	wanted.freq = (int)sound_mix_rate();
 	wanted.format = SDL_AUDIO_S16;
 	wanted.channels = 2;
 	SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "1024");
@@ -3168,7 +3537,7 @@ int main(int argc, char **argv)
 	{
 		/* a cushion of silence: a late frame on a slower handheld does not leave the device without sound */
 		static int16_t silence[2 * 1024 * 4];
-		const Uint32 cushion = sound_chips_mix_rate() / S32_FRAME_RATE * 4 * 3;    /* (3 frames) */
+		const Uint32 cushion = sound_mix_rate() / S32_FRAME_RATE * 4 * 3;    /* (3 frames) */
 
 		SDL_PutAudioStreamData(audio, silence, (int)(cushion < sizeof(silence) ? cushion : (Uint32)sizeof(silence)));
 	}
@@ -3176,7 +3545,7 @@ int main(int argc, char **argv)
 	if (audio)
 		SDL_ResumeAudioStreamDevice(audio);    /* (a stream's device starts paused) */
 
-	/* the board, the video, the sound board and the game, as the headless runs set them up */
+	/* the board, the video, the sound and the game, as the headless runs set them up */
 	s32_board.irq_changed = on_irq_changed;
 	s32_board.controls_update = on_controls_update;
 	s32_board.log = on_log;
@@ -3185,14 +3554,10 @@ int main(int argc, char **argv)
 	s32_init(NULL);
 	s32_video_init_graphics(assets_graphics());
 	s32_board.frame_shown = on_frame_shown;
-	s32_board.sound_at = assets_sound_data;
-	s32_board.sound_byte_at = assets_sound_byte;
-	s32_board.pcm_at = assets_pcm_byte;
-	sound_chips_attach();
-	sound_cpu_attach();
+	game_sound_open();
 #ifdef ORUNNERS_CONSOLE
-	sound_chips_join_sides(true);
-	sound_chips_set_categories(console_sample_category);    /* (SOUND's MUSIC, EFFECTS and VOICE) */
+	sound_join_sides(true);
+	sound_set_categories(console_sample_category);    /* (SOUND's MUSIC, EFFECTS and VOICE) */
 	console_attach();
 #endif
 	if (!script)
@@ -3219,6 +3584,8 @@ int main(int argc, char **argv)
 		fclose(video_hashes);
 	if (sound_hashes)
 		fclose(sound_hashes);
+	if (frame_hashes)
+		fclose(frame_hashes);
 	if (audio)
 		SDL_DestroyAudioStream(audio);
 #ifndef ORUNNERS_SDL2_LAYER
@@ -3229,6 +3596,9 @@ int main(int argc, char **argv)
 		fprintf(stderr, "vsync: %u of %" PRIu64 " frames left out, behind the game's pace; %.3f frames a second\n",
 			frames_left_out, program_frames(), (double)(program_frames() - 1) * (double)SDL_GetPerformanceFrequency()
 			/ (double)(SDL_GetPerformanceCounter() - first_frame_done));
+	if (gpu_check)
+		fprintf(stderr, "gpu check: %" PRIu64 " frames compared, %" PRIu64 " differ, %" PRIu64 " pixels\n", gpu_checked,
+			gpu_frames_differing, gpu_pixels_differing);
 	forces_stop();
 	SDL_Quit();
 #ifdef __SWITCH__

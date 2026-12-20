@@ -3,7 +3,7 @@
  *    Description: the attract mode's scenes: the bar picture, the cabinet lamps, the car presentation and its car name, the staff credits code, the demo race's captions
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -29,7 +29,7 @@ void bar_picture_start(void)
 		scales = bar->scales;
 		object->list_data = bar->target;
 		object->bar_picture.scales = scales;
-		bar = bar + 1;
+		bar++;
 	} while ((int32_t)bar->target >= 0);
 }
 
@@ -53,9 +53,9 @@ void bar_picture_bar_start(void)
 	current_object->depth_layer = 3u;
 	current_object->x = 0xA0u;
 	current_object->y = 0x70u;
-	random_x = io_read8(0xD80000u);
+	random_x = device_read8(RANDOM_NUMBER);
 	current_object->bar_picture.speed_x = (int16_t)(int8_t)random_x >> 4;
-	random_y = io_read8(0xD80000u);
+	random_y = device_read8(RANDOM_NUMBER);
 	current_object->bar_picture.speed_y = (int16_t)(int8_t)random_y >> 4;
 	current_object->handler = FUNCTION_bar_picture_bar_fly;
 }
@@ -140,22 +140,22 @@ void bar_picture_bar_draw(void)
 /* The lamp show of the attract modes (game_mode_title, game_mode_car_presentation, game_mode_demo_race,
    game_mode_ranking, game_mode_isdn_connection): every 8 video frames (vblank_counter >> 3) the next of
    32 steps of the pattern attract_lamp_steps, two bytes a step and screen, into the screen's two lamp
-   entries (byte 0 of checkpoint_lamp and leader_lamp by 4 * index: bits 1 and 3 of the seat's output
-   port D, which the VBLANK writes). */
+   entries (the state of its records of checkpoint_lamps and leader_lamps, by 4 * index: bits 1 and 3 of
+   the seat's output port D, which the VBLANK writes). */
 void attract_lamps_update(void)
 {
-	uint32_t screen_index = 0;
+	uint32_t screen_index = 0, step_number = 0;
 	const struct attract_lamp_step *attract_lamp_step = NULL;
 
-	attract_lamp_step = rom_pointer(world->vblank_counter);
-	attract_lamp_step = rom_pointer(address_of(attract_lamp_step) >> 3);
-	attract_lamp_step = rom_pointer((uint8_t)(address_of(attract_lamp_step) * 2u));
+	step_number = world->vblank_counter;
+	step_number = step_number >> 3;
+	step_number = (uint8_t)(step_number * 2u);
 	screen_index = screen->index;
-	attract_lamp_step = rom_pointer(attract_lamp_steps_ADDRESS + (uint8_t)(address_of(attract_lamp_step) + screen_index) * 2u);
+	attract_lamp_step = &attract_lamp_steps[(uint8_t)(step_number + screen_index)];
 	screen_index = (uint8_t)(screen_index * 2u);
 	screen_index = (uint8_t)(screen_index * 2u);
-	game->checkpoint_lamp[screen_index] = attract_lamp_step->checkpoint;
-	game->leader_lamp[screen_index] = attract_lamp_step->leader;
+	game->checkpoint_lamps[screen_index / 4u].state = attract_lamp_step->checkpoint;
+	game->leader_lamps[screen_index / 4u].state = attract_lamp_step->leader;
 }
 
 /* The presentation of a car in the attract mode (game mode 3, car_presentation_object_handlers): the
@@ -168,8 +168,10 @@ void attract_lamps_update(void)
    the picture's colours cycle. State 2 (the palette only, no picture) is not set by its own code. */
 void car_presentation_update(void)
 {
-	uint32_t animation = 0, background_setup = 0, colour_list = 0, palette_index = 0;
+	uint32_t animation = 0, palette_index = 0;
+	const struct background_setup *background_setup = NULL;
 	struct object *object = NULL;
+	const struct palette_block_list *colour_list = NULL;
 
 	switch (current_object->state)
 	{
@@ -178,11 +180,11 @@ void car_presentation_update(void)
 		object->handler = FUNCTION_car_name_start;
 		object = start_object();
 		object->handler = FUNCTION_staff_credits_code_start;
-		object->staff_credits_code.presentation = address_of(current_object);
-		current_object->car_presentation.staff_credits_code = address_of(object);
+		host_of(object)->staff_credits_code.presentation = current_object;
+		host_of(current_object)->car_presentation.staff_credits_code = object;
 		current_object->state++;
-		background_setup = car_presentation_backgrounds_ADDRESS + screen->index * 5u * 4u;
-		set_up_background(rom_pointer(background_setup));
+		background_setup = &car_presentation_backgrounds[screen->index];
+		set_up_background(background_setup);
 		current_object->draw_mode = 0u;
 		current_object->x = 0xA0u;
 		current_object->y = 0x60u;
@@ -190,15 +192,15 @@ void car_presentation_update(void)
 		animation = attract_car_picture_animations[screen->attract_car];
 		current_object->palette = 0x275u;
 		animation_start(animation);
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		break;
 	case 1:
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		palette_index = current_object->car_presentation.palette_step;
 		colour_list = car_presentation_palette_cycle[palette_index];
-		if (colour_list == 0u)
+		if (colour_list == NULL)
 		{
 			colour_list = car_presentation_palette_cycle[0];
 			palette_index = 0u;
@@ -211,7 +213,7 @@ void car_presentation_update(void)
 	}
 	palette_index = current_object->car_presentation.palette_step;
 	colour_list = car_presentation_palette_cycle[palette_index];
-	if (colour_list == 0u)
+	if (colour_list == NULL)
 	{
 		colour_list = car_presentation_palette_cycle[0];
 		palette_index = 0u;
@@ -229,7 +231,7 @@ void staff_credits_code_start(void)
 	uint32_t new_controls = 0;
 
 	staff_credits_code_read_controls(&new_controls, &zero);
-	current_object->staff_credits_code.code_place = staff_credits_code_sequence_ADDRESS;
+	host_of(current_object)->staff_credits_code.code_place = staff_credits_code_sequence;
 	current_object->handler = FUNCTION_staff_credits_code_watch;
 	staff_credits_code_watch();
 }
@@ -244,7 +246,6 @@ void staff_credits_code_watch(void)
 	uint32_t new_controls = 0;
 	const uint8_t *next_control = NULL;
 	uint8_t element = 0;
-	uint32_t presentation_timer = 0;
 
 	staff_credits_code_read_controls(&new_controls, &zero);
 	if (zero)
@@ -252,12 +253,12 @@ void staff_credits_code_watch(void)
 		staff_credits_code_done();
 		return;
 	}
-	next_control = rom_pointer(current_object->staff_credits_code.code_place);
+	next_control = host_of(current_object)->staff_credits_code.code_place;
 	element = next_control[0];
 	next_control++;
 	if (element != new_controls)
 		next_control = staff_credits_code_sequence;
-	current_object->staff_credits_code.code_place = address_of(next_control);
+	host_of(current_object)->staff_credits_code.code_place = next_control;
 	if (next_control[0] != 0u)
 	{
 		staff_credits_code_done();
@@ -266,8 +267,7 @@ void staff_credits_code_watch(void)
 	sound_code = 9u;
 	queue_sound(sound_code);
 	screen->mode_timer += 0x4B0u;
-	presentation_timer = current_object->staff_credits_code.presentation + 0x10u;
-	OBJECT(presentation_timer - 0x10u)->car_presentation.timer += 0x4B0u;
+	host_of(current_object)->staff_credits_code.presentation->car_presentation.timer += 0x4B0u;
 	current_object->staff_credits_code.frames_left = 0x4B0u;
 	current_object->handler = FUNCTION_staff_credits_code_show;
 	staff_credits_code_show();
@@ -277,8 +277,7 @@ void staff_credits_code_watch(void)
    staff_credits_code_done. */
 void staff_credits_code_show(void)
 {
-	uint32_t text_record = 0;
-	const struct sprite_text_record *next_text = NULL;
+	const struct sprite_text_record *next_text = NULL, *text_record = NULL;
 	uint16_t frames_left = 0;
 
 	frames_left = current_object->staff_credits_code.frames_left;
@@ -289,11 +288,11 @@ void staff_credits_code_show(void)
 		fade_out_music();
 		return;
 	}
-	next_text = rom_pointer(staff_credits_texts_ADDRESS);
+	next_text = staff_credits_texts;
 	while ((int16_t)next_text->x >= 0)
 	{
-		text_record = address_of(next_text);
-		next_text = rom_pointer(draw_text(rom_pointer(text_record)));
+		text_record = next_text;
+		next_text = draw_text(text_record->x, text_record->y, text_record->attribute, text_record->characters);
 	}
 	staff_credits_code_done();
 }
@@ -373,7 +372,7 @@ void car_name_start(void)
 	const uint8_t *letter_place = NULL;
 	struct object *object = NULL;
 
-	letter_place = rom_pointer(attract_car_names[screen->attract_car]);
+	letter_place = attract_car_names[screen->attract_car];
 	letter_x = 0x168u;
 	letter_delay = 0xFu;
 	while (letter_place[0] != 0u)
@@ -408,7 +407,7 @@ void car_name_letter_update(void)
 		current_object->depth_layer = 0x19Eu;
 		animation = CAR_NAME_FONT;
 		animation_start(animation);
-		current_object->car_name_letter.palette_list = car_name_letter_palette_steps_ADDRESS;
+		host_of(current_object)->car_name_letter.palette_list = car_name_letter_palette_steps;
 		current_object->frame = current_object->car_name_letter.character;
 		current_object->x += 8u;
 		current_object->y = 0x14u;
@@ -495,7 +494,7 @@ void demo_captions_run(void)
 	switch (current_object->state)
 	{
 	case 0:
-		current_object->demo_captions.timeline = timeline_1AFC0_ADDRESS;
+		host_of(current_object)->demo_captions.timeline = timeline_1AFC0;
 		current_object->demo_captions.frames &= 0xFFFF0000u;
 		current_object->state++;
 		return;
@@ -503,7 +502,7 @@ void demo_captions_run(void)
 		break;
 	}
 	current_object->demo_captions.frames = (current_object->demo_captions.frames & 0xFFFF0000u) | ((uint16_t)current_object->demo_captions.frames + 1u & 0xFFFFu);
-	cue = rom_pointer(current_object->demo_captions.timeline);
+	cue = host_of(current_object)->demo_captions.timeline;
 	frames_to_cue = cue->frame - (uint16_t)current_object->demo_captions.frames;
 	zero = frames_to_cue == 0u;
 	if ((int32_t)frames_to_cue < 0)
@@ -516,17 +515,17 @@ void demo_captions_run(void)
 		jump_target = cue->routine;
 		switch (jump_target)
 		{
-		case 0x01AE2Du:
+		case FUNCTION_demo_captions_head_to_head:
 			demo_captions_head_to_head();
 			break;
-		case 0x01AE61u:
+		case FUNCTION_demo_captions_checkpoint:
 			demo_captions_checkpoint();
 			break;
-		case 0x01AE6Bu:
+		case FUNCTION_demo_captions_music_select:
 			demo_captions_music_select();
 			break;
 		}
-		current_object->demo_captions.timeline += 8u;
+		host_of(current_object)->demo_captions.timeline++;
 	}
 }
 
@@ -611,12 +610,12 @@ void demo_caption_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
 	current_object->draw_mode = 0u;
-	picture = rom_pointer(demo_caption_pictures_ADDRESS + ((uint32_t)current_object->demo_caption.record << 4));
+	picture = &demo_caption_pictures[current_object->demo_caption.record];
 	animation = picture->animation;
 	animation_start(animation);
 	current_object->palette = picture->palette;
@@ -627,6 +626,6 @@ void demo_caption_update(void)
 	current_object->depth_layer = picture->depth_layer;
 	current_object->demo_caption.frames_left = picture->frames_left;
 	current_object->state++;
-	animation_advance(0u);
+	animation_advance();
 	draw_object(0u);
 }

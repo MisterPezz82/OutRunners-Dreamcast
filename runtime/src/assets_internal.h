@@ -27,8 +27,7 @@ char *assets_read_file(const char *path);
 /* 'path' in 'folder' (a buffer of its own, until the next call) */
 const char *assets_path(const char *folder, const char *path);
 
-/* The media of the assets (assets_media.c): the tilesets, the sprite sheets, the MultiPCM's samples and
-   their headers; false with assets_problem set when one cannot be read */
+/* The media of the assets (assets_media.c): the tilesets, the sprite sheets and the sounds' samples; false with assets_problem set when one cannot be read */
 int assets_read_tilesets(const char *folder);
 int assets_read_sprites(const char *folder);
 int assets_read_samples(const char *folder);
@@ -48,12 +47,18 @@ typedef struct
 	const uint8_t *end;
 } pack_reader;
 
+/* The pack's head (assets_pack.c): its version and the tables', and its maker's (0, or the first run's
+   game_assets_version) */
+int assets_pack_put_head(FILE *output, uint32_t maker);
 int pack_put32(FILE *output, uint32_t value);
 int pack_put_bytes(FILE *output, const void *bytes, size_t size);    /* (then up to 4-byte alignment) */
 int pack_get32(pack_reader *reader, uint32_t *value);
 const uint8_t *pack_get_bytes(pack_reader *reader, size_t size);
 int assets_pack_write_data(FILE *output);
 int assets_pack_read_data(pack_reader *reader);
+/* What the loader does once the programs' data and media are in, from the assets' folder or a pack (assets.c):
+   every table's pointer, the tables of links' arrays and the native records; NULL, or the problem */
+const char *assets_finish(void);
 int assets_pack_write_media(FILE *output);
 int assets_pack_read_media(pack_reader *reader);
 

@@ -5,7 +5,7 @@
  *                 format tools/core/system32/reference/s32ref uses
  *    Version:     0.1.2
  *    Created:     11-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    02-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -22,9 +22,9 @@
  *    screens with the board's video (runtime/src/video.c): the hash of each frame, and frames as BMP, the
  *    left screen beside the right. --middle-hashes writes the hash of the board's 320 columns of each screen,
  *    the left one's then the right one's, WIDE's sides left out; with --board-edges the game's edges stay the
- *    board's in WIDE's frames, so that what moving them changes in the middle shows. --sound-hashes runs the sound board too (the decompiled sound program
- *    and the chips, runtime/src/sound_cpu.c and sound_chips.c), and writes for each frame the hash of its
- *    samples and of the sound board's memory. The state's hashes and --dump-frame's dumps of the work RAM and
+ *    board's in WIDE's frames, so that what moving them changes in the middle shows. --sound-hashes runs the sound
+ *    too (the decompiled sound program and its layer, sound/output.h), and writes for each frame the hash of its
+ *    samples and of the sound program's memory. The state's hashes and --dump-frame's dumps of the work RAM and
  *    the sound board's RAM are of them as the V70 holds them, which on a big-endian processor takes a build
  *    with ORUNNERS_BYTE_ORDER_CHECK (s32/byte_order.h). --sprite-census and --tile-census write what the sprites and
  *    the tilemaps draw, with the colors each pen shows, for the asset extractor (tools/palette_census.py).
@@ -40,8 +40,7 @@
 #include "s32/script.h"
 #include "s32/workers.h"
 #include "s32/video.h"
-#include "sound/chips.h"
-#include "s32/multipcm.h"    /* (MULTIPCM_CATEGORIES: SOUND's gains) */
+#include "sound/output.h"
 #ifdef ORUNNERS_CONSOLE
 #include "console.h"
 #endif
@@ -50,6 +49,12 @@
 #include "game/extract.h"
 #else
 #include "game/assets.h"
+#endif
+#ifdef ORUNNERS_SOUND_REFERENCE
+#include "bus.h"
+#include "chips.h"
+#include "game/data.h"
+#include "game/extract.h"
 #endif
 
 #include <inttypes.h>
@@ -83,6 +88,7 @@ static FILE *hashes;
 static s32_script *script;
 static uint64_t dump_frame = UINT64_MAX;
 static const char *dump_dir;
+static const char *eeprom_path;    /* --eeprom: the EEPROM's words when the run ends */
 static FILE *video_hashes;
 static FILE *middle_hashes;    /* --middle-hashes: each frame's board's 320 columns of each screen, WIDE's sides left out */
 static uint64_t video_dumps[MAX_VIDEO_DUMPS];
@@ -183,6 +189,16 @@ static void write_file(const char *name, const void *data, size_t size)
 	fclose(output);
 }
 
+/* The EEPROM's 64 words, each low byte first on any processor */
+static void eeprom_bytes(uint8_t *eeprom)
+{
+	for (int word = 0; word < S32_EEPROM_WORDS; word++)
+	{
+		eeprom[word * 2] = (uint8_t)s32_board.eeprom.data[word];
+		eeprom[word * 2 + 1] = (uint8_t)(s32_board.eeprom.data[word] >> 8);
+	}
+}
+
 static void dump_state(void)
 {
 	uint8_t eeprom[S32_EEPROM_WORDS * 2];
@@ -192,13 +208,9 @@ static void dump_state(void)
 	write_file("sprite_ram.bin", s32_order_words(s32_board.sprite_ram), sizeof(s32_board.sprite_ram));
 	write_file("palette.bin", s32_board.palette, sizeof(s32_board.palette));
 	write_file("mixer.bin", s32_board.mixer, sizeof(s32_board.mixer));
-	write_file("shared_ram.bin", s32_order_v70(s32_board.shared_ram), sizeof(s32_board.shared_ram));
-	write_file("comm_ram.bin", s32_board.comm_ram, sizeof(s32_board.comm_ram));
-	for (int word = 0; word < S32_EEPROM_WORDS; word++)    /* (each word low byte first, on any processor) */
-	{
-		eeprom[word * 2] = (uint8_t)s32_board.eeprom.data[word];
-		eeprom[word * 2 + 1] = (uint8_t)(s32_board.eeprom.data[word] >> 8);
-	}
+	write_file("shared_ram.bin", s32_order_v70(s32_board.shared_ram), S32_SHARED_RAM_SIZE);
+	write_file("comm_ram.bin", s32_board.comm_ram, S32_COMM_RAM_SIZE);
+	eeprom_bytes(eeprom);
 	write_file("eeprom.bin", eeprom, sizeof(eeprom));
 }
 
@@ -361,7 +373,7 @@ static void network_frame(void)
 static void on_frame_done(void)
 {
 	if (hashes)
-		fprintf(hashes, "%" PRIu64 " %016" PRIx64 "\n", program_frames() - 1, s32_state_hash());
+		fprintf(hashes, "%" PRIu64 " %016" PRIx64 "\n", program_frames() - 1, program_state_hash());
 	if (dump_dir && program_frames() - 1 == dump_frame)
 		dump_state();
 	if (video_hashes)
@@ -371,17 +383,23 @@ static void on_frame_done(void)
 			middle_hash(1));
 	if (sound_hashes || sound_wav)
 	{
-		/* the sound board up to the frame's end, then the samples that start before it */
+		/* the sound up to the frame's end, then the samples that start before it */
 		if (s32_board.time_passes)
 			s32_board.time_passes(s32_board.cycles);
-		sound_chips_end_frame(s32_board.cycles);
+		sound_end_frame(s32_board.cycles);
 		if (sound_hashes)
+		{
+#ifdef ORUNNERS_SOUND_REFERENCE
 			fprintf(sound_hashes, "%" PRIu64 " %016" PRIx64 " %016" PRIx64 "\n", program_frames() - 1,
-				sound_chips_frame_hash(), sound_board_state_hash());
+				sound_frame_hash(), sound_state_hash());
+#else
+			fprintf(sound_hashes, "%" PRIu64 " %016" PRIx64 "\n", program_frames() - 1, sound_frame_hash());
+#endif
+		}
 		if (sound_wav)
 		{
 			size_t count;
-			const int16_t *mix = sound_chips_frame_mix(&count);
+			const int16_t *mix = sound_frame_mix(&count);
 
 			if (mix && count)
 				sound_wav_bytes += (uint32_t)fwrite(mix, sizeof(int16_t) * 2, count, sound_wav) * 4u;
@@ -410,7 +428,7 @@ static void on_frame_done(void)
 	}
 	network_frame();
 #endif
-	if (program_frames() >= frames_wanted)
+	if (program_frames() >= frames_wanted || s32_board.reset_wanted)
 		program_stop();
 }
 
@@ -555,6 +573,8 @@ int main(int argc, char **argv)
 		}
 		else if (strcmp(argv[index], "--hashes") == 0 && index + 1 < argc)
 			hashes_path = argv[++index];
+		else if (strcmp(argv[index], "--eeprom") == 0 && index + 1 < argc)
+			eeprom_path = argv[++index];
 		else if (strcmp(argv[index], "--script") == 0 && index + 1 < argc)
 			script_path = argv[++index];
 		else if (strcmp(argv[index], "--dump-frame") == 0 && index + 1 < argc)
@@ -751,28 +771,37 @@ int main(int argc, char **argv)
 	s32_video_show_screens(screens == 1 ? 1 : 3);
 	if (sound_hashes_path || sound_wav)
 	{
-#ifdef ORUNNERS_SCAFFOLD
-		s32_board.sound_rom = game_sound;
-		s32_board.pcm_rom = game_pcm;
-#else
-		s32_board.sound_at = assets_sound_data;
-		s32_board.sound_byte_at = assets_sound_byte;
-		s32_board.pcm_at = assets_pcm_byte;
+#ifdef ORUNNERS_SOUND_REFERENCE
+		/* the sound board's chips read the ROM set themselves */
+#ifndef ORUNNERS_SCAFFOLD
+		const char *const problem = game_rom_set_load("rom");
+
+		if (problem)
+		{
+			fprintf(stderr, "rom: %s\n", problem);
+			return 1;
+		}
 #endif
-		sound_chips_attach();
-		sound_cpu_attach();
+		s32_board.sound_rom = game_sound;
+		sound_bus.pcm_rom = game_pcm;
+#ifndef ORUNNERS_SCAFFOLD
+		sound_game_requests = true;
+#endif
+		sound_attach();
+#else
+		game_sound_open();
+#endif
 		if (sound_hashes_path)
 			sound_hashes = fopen(sound_hashes_path, "w");
 	}
 #ifdef ORUNNERS_CONSOLE
-	sound_chips_join_sides(true);
-	sound_chips_set_categories(console_sample_category);    /* (OPTIONS > SOUND's MUSIC, EFFECTS and VOICE) */
+	sound_join_sides(true);
+	sound_set_categories(console_sample_category);    /* (OPTIONS > SOUND's MUSIC, EFFECTS and VOICE) */
 	{
-		double fm;
-		int32_t pcm[MULTIPCM_CATEGORIES];
+		int32_t gains[SOUND_CATEGORIES];
 
-		console_sound_gains(&fm, pcm);
-		sound_chips_set_gains(fm, pcm);
+		console_sound_gains(gains);
+		sound_set_gains(gains);
 	}
 	console_attach();
 	{
@@ -790,6 +819,14 @@ int main(int argc, char **argv)
 	program_frame_done = on_frame_done;
 
 	program_run();
+	while (s32_board.reset_wanted && program_frames() < frames_wanted)
+	{
+		/* a script's reset: the program starts again from its reset vector, with the memories as they are */
+		s32_board.reset_wanted = false;
+		program_reset_cpu();
+		s32_reset();
+		program_run();
+	}
 
 	if (hashes)
 		fclose(hashes);
@@ -802,7 +839,7 @@ int main(int argc, char **argv)
 	if (sound_wav)
 	{
 		/* a WAV header: PCM, 2 channels, 16 bits, at the mix's rate */
-		const uint32_t rate = sound_chips_mix_rate();
+		const uint32_t rate = sound_mix_rate();
 		const uint32_t fields[] = { 0x46464952u, 36u + sound_wav_bytes, 0x45564157u, 0x20746D66u, 16u,
 			0x00020001u, rate, rate * 4u, 0x00100004u, 0x61746164u, sound_wav_bytes };
 
@@ -821,6 +858,17 @@ int main(int argc, char **argv)
 	if (tile_census)
 		fclose(tile_census);
 	free(census_seen);
+	if (eeprom_path)
+	{
+		uint8_t eeprom[S32_EEPROM_WORDS * 2];
+		FILE *output = fopen(eeprom_path, "wb");
+
+		eeprom_bytes(eeprom);
+		if (!output || fwrite(eeprom, 1, sizeof(eeprom), output) != sizeof(eeprom))
+			fprintf(stderr, "%s: cannot be written\n", eeprom_path);
+		if (output)
+			fclose(output);
+	}
 	if (memory_census_path)
 	{
 #ifdef S32_MEMORY_CENSUS

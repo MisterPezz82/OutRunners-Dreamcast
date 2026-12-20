@@ -45,7 +45,9 @@ NETWORK
 Up to four devices on the same local network (a house's Wi-Fi, a phone's hotspot) race together:
 computers, phones and the Switch alike. NETWORK > NAME is your name; one device picks HOST and waits for
 the others, which pick JOIN and the room; the host's START races them all. A device that stops being
-heard is out of the race after 3 seconds, and the race goes on. The game uses UDP (the rooms on port
+heard is out of the race after 3 seconds, and the race goes on. NETWORK > ROOM CODE ON makes the rooms
+you host ask for a code of 4 letters, shown on the host's ROOM page, which the others write on JOIN's CODE
+page; every device of a race needs the same version of the game. The game uses UDP (the rooms on port
 27720): a firewall that asks about the game should let it reach the private network.
 
 The devices

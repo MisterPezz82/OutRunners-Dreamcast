@@ -1,9 +1,9 @@
 /**
  *    Name:        sdl2_layer.h
  *    Description: the SDL 3 names the window port uses, over SDL 2: for a device whose system has SDL 2 alone
- *    Version:     0.1.0
+ *    Version:     0.1.1
  *    Created:     25-11-2026 (TMNT's port's, 19-11-2026)
- *    Modified:    25-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -68,14 +68,32 @@ static inline bool layer_set_full_screen(SDL_Window *window, bool full)
 }
 #define SDL_SetWindowFullscreen(window, full)  layer_set_full_screen(window, full)
 
-/* The first renderer that starts (SDL 3's, by no name): the GPU's with render targets, else SDL's in software */
-static inline SDL_Renderer *layer_create_renderer(SDL_Window *window)
+/* The renderer of SDL's of that name ('name', SDL 3's: SDL 2's by its number), or with no name the first that
+   starts: the GPU's with render targets, else SDL's in software */
+static inline SDL_Renderer *layer_create_renderer(SDL_Window *window, const char *name)
 {
-	SDL_Renderer *renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE);
+	SDL_Renderer *renderer;
 
+	if (name)
+	{
+		const int count = SDL_GetNumRenderDrivers();
+
+		for (int index = 0; index < count; index++)
+		{
+			SDL_RendererInfo info;
+
+			if (SDL_GetRenderDriverInfo(index, &info) == 0 && SDL_strcasecmp(info.name, name) == 0)
+				return SDL_CreateRenderer(window, index,
+					SDL_strcasecmp(name, "software") == 0 ? SDL_RENDERER_SOFTWARE : SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE);
+		}
+		return NULL;
+	}
+	renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE);
 	return renderer ? renderer : SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
 }
-#define SDL_CreateRenderer(window, name)  layer_create_renderer(window)
+#define SDL_SOFTWARE_RENDERER             "software"
+#define SDL_CreateRenderer(window, name)  layer_create_renderer(window, name)
+#define SDL_FlushRenderer(renderer)       (SDL_RenderFlush(renderer) == 0)    /* (SDL 2.0.10's) */
 
 static inline const char *layer_renderer_name(SDL_Renderer *renderer)
 {
