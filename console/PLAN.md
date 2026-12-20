@@ -1138,6 +1138,8 @@ merged here; this repository adds console/, the ports and their documents.
   package from it (the NSP with Eden's keys and 2.0.0's Switch program); their packs and orunners_assets_check
   --extract's the same, byte for byte (version 2); the console's headless runs 600 frames on the APK's pack, the
   same picture as on the first run's. The computers' first run and iOS's (ios_assets) never went through it.
+- 2.0.1: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.1.md: the
+  devices' makers, nothing else; the games and the assets are 2.0.0's.
 
 ## To do
 
