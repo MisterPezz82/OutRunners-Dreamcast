@@ -2,9 +2,9 @@
  *    Name:        network.c
  *    Description: the network game: rooms (HOST, JOIN) of up to four devices, each one of the arcade's linked
  *                 cabinets in the room's races, over arcade-lan's linked game (lan/)
- *    Version:     0.2.1
+ *    Version:     0.2.2
  *    Created:     30-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -201,10 +201,10 @@ static void start_race(void)
 
 /* A record from the network, of the slot 'slot': whose it is as the link has it (its machine, its player, its
    car's number), and its numbers that index the game's tables and arrays (the players', the checkpoints', the
-   stages', the cars' and their animations', the course records') kept within them, so that a broken datagram,
-   or a device on the network meaning harm, reaches nothing past them. (Its car's frame is not: an animation
-   keeps no count of its frames; one past them reads on in the game's data, whose pieces stop the game where
-   there is none, as a device that fills the room stops a race) */
+   stages', the cars' and their animations' and frames, the course records') kept within them, so that a broken
+   datagram, or a device on the network meaning harm, reaches nothing past them. (A frame past its animation's
+   read on past the list of its frames, which ends with a null, and stopped the game: on 1.3.2 with "Game data
+   read at ..., where no asset has data", what issue 43 saw at the host's START, on 2.0 with an access violation) */
 static void check_record(struct race *record, int slot)
 {
 	const int players = net.machines * 2;
@@ -241,6 +241,16 @@ static void check_record(struct race *record, int slot)
 		record->record_course = 0u;
 	if (record->state.animation >= SPRITE_ANIMATIONS)
 		record->state.animation = 0u;
+	{
+		const struct sprite_frame *const *const frames = sprite_animations[record->state.animation]->frames;
+
+		for (unsigned frame = 0; frame <= record->state.frame; frame++)
+			if (frames[frame] == NULL)
+			{
+				record->state.frame = 0u;
+				break;
+			}
+	}
 }
 
 /* ---- the blocks ---- */

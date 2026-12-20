@@ -1165,8 +1165,20 @@ merged here; this repository adds console/, the ports and their documents.
   and with OpenGL ES, --gpu-check none differ on both; the run as quick as before (5.7 to 6.4 s, 6.0 to 6.3
   before). Not tried: a device (all of them draw with OpenGL ES); whether issue 78's freeze on the Raspberry Pi 4
   came from this as well.
+- **A network record's frame kept within its animation's** (issue 43, for 2.0.1): "the game will frequently crash
+  to desktop ... the moment the host selects START" (1.3.2, a Windows PC and a Steam Deck on a LAN), its log ending
+  "Game data read at DA01D9, where no asset has data". check_record (console/network.c) kept every number of a
+  record from the network within the game's tables but the car's frame, and race_cars.c / race_people.c read
+  sprite_animations[animation]->frames[frame]: a frame past the list (which ends with a null) read on and stopped
+  the game. Now check_record walks the animation's frames up to the record's and puts 0 where the list ended
+  before it. Checked: two headless games on the network (network_host.txt, network_join.txt, --real-time) 30 times,
+  and 30 times losing 60% of their datagrams (arcade-lan's loss, set in a throwaway build): none ended, none sent
+  such a frame (22 of the lossy 30 raced; START did not reach 8 in the script's time); a throwaway build putting
+  frame 200 into every record taken: both games ended with an access violation between frames 1500 and 1800, and
+  with the change raced on (frames 200, 3, 255); 5 clean pairs after it raced. Not found: what sent such a frame on
+  1.3.2.
 - 2.0.1: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.1.md: the
-  devices' makers, issue 78 and SDL's vertex attributes; the assets are 2.0.0's.
+  devices' makers, issue 78, SDL's vertex attributes and issue 43; the assets are 2.0.0's.
 
 ## To do
 
