@@ -4,7 +4,7 @@
  *                 order (s32/byte_order.h), from every read and write the C makes
  *    Version:     0.1.0
  *    Created:     13-11-2026
- *    Modified:    13-11-2026
+ *    Modified:    12-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -38,6 +38,7 @@
 #include <string.h>
 
 #include "s32/byte_order.h"
+#include "video/layer.h"
 #include "s32/machine.h"
 
 #define WIDEST 8       /* the widest value: wider writes are blocks of bytes */
@@ -80,6 +81,9 @@ static const struct read *copied; /* the read a write was taken to copy, for wat
 static unsigned copied_back;
 static const uint8_t *range_read_at;    /* the last read wider than WIDEST: its address and size, for a copy's write */
 static size_t range_read_size;
+int (*s32_order_data)(const void *at, int8_t *places, size_t size);
+static int8_t data_places[0x100];    /* (of a read wider than WIDEST from the program's data) */
+static int range_is_data;
 
 /* the places of the bytes at 'place', when all 'width' of them are in one of the two memories; with 'memory'
    the places of the whole memory and 'size' its size */
@@ -212,7 +216,8 @@ static void settle(void)
 		{
 			int8_t *from_memory;
 			size_t from_size;
-			const int8_t *from_places = places_of(range_read_at, width, &from_memory, &from_size);
+			const int8_t *from_places = range_is_data ? data_places
+				: places_of(range_read_at, width, &from_memory, &from_size);
 			move_places(memory, size, places, from_places, width, "as a range read's bytes", written_by);
 			range_read_at = NULL;
 			return;
@@ -272,7 +277,10 @@ void s32_order_loaded(const void *at, size_t width)
 		   at the next hook, after the copy, against this read */
 		if (!written || written_width != width)
 			settle();
-		range_read_at = places_of(at, width, &memory, &size) ? at : NULL;
+		/* (or game->eeprom = default_settings: the read is the program's data's, as the loader laid it out) */
+		range_is_data = !places_of(at, width, &memory, &size) && s32_order_data && width <= sizeof(data_places)
+			&& s32_order_data(at, data_places, width);
+		range_read_at = range_is_data || places_of(at, width, &memory, &size) ? at : NULL;
 		range_read_size = width;
 		return;
 	}
@@ -306,6 +314,8 @@ void s32_order_stored(const void *at, size_t width)
 	settle();
 }
 
+static void forget_out(const void *at, size_t size);
+
 void s32_order_bytes(const void *at, size_t size)
 {
 	int8_t *memory, *places;
@@ -313,6 +323,7 @@ void s32_order_bytes(const void *at, size_t size)
 	size_t memory_size;
 
 	settle();
+	forget_out(at, size);
 	if (!(places = places_of(at, size, &memory, &memory_size)))
 		return;
 	for (size_t index = 0; index < size; index += WIDEST)
@@ -333,6 +344,23 @@ void s32_order_moved(const void *to, const void *from, size_t size)
 	move_places(memory, memory_size, places, from_places, size, "moved", __builtin_return_address(0));
 }
 
+void s32_order_copied(const void *to, const void *from, size_t size)
+{
+	static int8_t copied_places[0x4000];    /* (the widest copy into the two memories is far below it) */
+	int8_t *memory, *places, *from_memory;
+	const int8_t *from_places;
+	size_t memory_size, from_size;
+
+	settle();
+	forget_out(to, size);
+	if (!(places = places_of(to, size, &memory, &memory_size)))
+		return;
+	from_places = places_of(from, size, &from_memory, &from_size);
+	if (!from_places && s32_order_data && size <= sizeof(copied_places) && s32_order_data(from, copied_places, size))
+		from_places = copied_places;
+	move_places(memory, memory_size, places, from_places, size, "copied", __builtin_return_address(0));
+}
+
 void s32_order_placed(const void *at, const int8_t *new_places, size_t size)
 {
 	int8_t *memory, *places;
@@ -341,6 +369,16 @@ void s32_order_placed(const void *at, const int8_t *new_places, size_t size)
 	settle();
 	if (size <= WIDEST && (places = places_of(at, size, &memory, &memory_size)) != NULL)
 		place(memory, memory_size, places, size, new_places, "from the program's data", __builtin_return_address(0));
+}
+
+void s32_order_value(const void *at, size_t size)
+{
+	int8_t places[WIDEST];
+
+	if (size > WIDEST)
+		return;
+	value_places(places, size);
+	s32_order_placed(at, places, size);
 }
 
 /* which of out_bytes' memories 'address' is in, or -1 */
@@ -363,7 +401,7 @@ void s32_order_out(const void *from, uint32_t address, size_t size)
 	size_t memory_size;
 
 	settle();
-	const uint8_t *words = memory ? s32_board.sprite_ram : s32_board.video_ram;
+	const uint8_t *words = memory ? video_layer.sprite_ram : video_layer.video_ram;    /* (the game writes the layer's: video/layer.h) */
 	const uint8_t *bytes = from;
 
 	settle();
@@ -422,6 +460,22 @@ void s32_order_bus_write(uint32_t address, uint16_t mask)
 		out_kept[memory][at + 1] = 0;
 }
 
+/* ... and the C's own writes over them, which reach the two memories as arrays and not through the bus
+   (init_sprite_lists, right after the memory test) */
+static void forget_out(const void *at, size_t size)
+{
+	uint8_t *const memories[] = { video_layer.video_ram, video_layer.sprite_ram };
+
+	for (int memory = 0; memory < 2; memory++)
+	{
+		const uintptr_t first = (uintptr_t)at - (uintptr_t)memories[memory];
+
+		if (first < sizeof(out_kept[0]))
+			for (size_t place = first; place < first + size && place < sizeof(out_kept[0]); place++)
+				out_kept[memory][place ^ S32_BYTE_LANE] = 0;
+	}
+}
+
 const uint8_t *s32_order_words(const uint8_t *memory)
 {
 	const int which = memory == s32_board.sprite_ram ? 1 : 0;
@@ -457,6 +511,7 @@ const uint8_t *s32_order_v70(const uint8_t *memory)
 static void will_write(const void *at, size_t width, const void *by)
 {
 	settle();
+	forget_out(at, width);
 	written = at;
 	written_width = width;
 	written_by = by;

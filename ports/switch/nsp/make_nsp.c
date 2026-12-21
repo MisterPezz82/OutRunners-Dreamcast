@@ -5,13 +5,14 @@
  *                 window alike)
  *    Version:     0.1.0
  *    Created:     30-10-2026
- *    Modified:    30-10-2026
+ *    Modified:    16-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
  *    As the computer's first run does, it takes the game's assets out of the player's orunners.zip
  *    (rom_pack.c: runtime/src/extract.c, then the assets pack), and puts the pack in the Switch game's RomFS:
- *    the Switch reads it there and makes nothing. The .nsp holds three NCAs: the program (its ExeFS: main, main.npdm; its RomFS: outrunners.assets),
+ *    the Switch reads it there and makes nothing. The .nsp holds three NCAs: the program (its ExeFS: main, main.npdm; its RomFS: outrunners.assets,
+ *    and the pictures the game's Switch build has beside main: the ChevimanPorts splash, as TMNT's port has it),
  *    its control data (control.nacp and the icon, a copy for each language) and the content meta that lists
  *    them, ciphered with the keys of the player's console (prod.keys: header_key and
  *    key_area_key_application_00). Nothing it reads or writes leaves the player's computer. The NCAs are
@@ -30,6 +31,11 @@
 #include <sys/stat.h>
 
 #define ASSETS_FILE  "outrunners.assets"
+#define PICTURES     1
+
+/* The pictures the game reads beside its assets (the ChevimanPorts splash, console/art): from its pieces into its
+   RomFS, with the assets, as TMNT's port has them; pieces without one make an .nsp without it */
+static const char *const picture_names[PICTURES] = { "chevimanports.bmp" };
 #define NACP_SIZE    0x4000u
 #define LANGUAGES    16
 
@@ -45,6 +51,7 @@ typedef struct
 {
 	buffer keys_file, nso, npdm, nacp, icon, assets, exefs, romfs, control_romfs, cnmt, meta_pfs0, program_nca,
 		control_nca, meta_nca, nsp;
+	buffer pictures[PICTURES];
 	nca_section sections[2];
 	nca_keys keys;
 } nsp_work;
@@ -279,6 +286,22 @@ static void nacp_for_install(uint8_t *nacp)
 	nacp[0x30F1] = 0;                /* LogoHandling: auto */
 }
 
+/* The title's version in its content meta, from control.nacp's DisplayVersion ("1.4.2"): major, minor and
+   patch in bits 26-31, 20-25 and 16-19 as the system's own versions; each release's higher than the one
+   before, so that the HOME menu takes the new control data (its name, version and icon) of an .nsp installed
+   over an older one: with the version the same (it was always 0) it kept the first one's (issue 63) */
+static uint32_t title_version(const uint8_t *nacp)
+{
+	char display[17];
+	unsigned major = 0, minor = 0, patch = 0;
+
+	memcpy(display, nacp + 0x3060, 16);
+	display[16] = '\0';
+	if (sscanf(display, "%u.%u.%u", &major, &minor, &patch) < 1)
+		return 0;
+	return (major & 0x3Fu) << 26 | (minor & 0x3Fu) << 20 | (patch & 0xFu) << 16;
+}
+
 static void content_id(const uint8_t hash[32], char *name, const char *suffix)
 {
 	static const char digits[] = "0123456789abcdef";
@@ -321,9 +344,11 @@ static int build(const nsp_inputs *inputs, FILE *log, nsp_step step, void *conte
 	nsp_outcome *outcome)
 {
 	char path[1200], pack_path[1300], program_name[48], control_name[48], meta_name[48], cnmt_name[64];
-	named_file exefs_files[2], romfs_files[1], control_files[1 + LANGUAGES], meta_files[1], nsp_files[3];
+	named_file exefs_files[2], romfs_files[1 + PICTURES], control_files[1 + LANGUAGES], meta_files[1], nsp_files[3];
+	int romfs_count = 0;
 	uint8_t program_hash[32], control_hash[32], meta_hash[32];
 	uint64_t title_id = 0;
+	uint32_t version = 0;
 	const char *problem;
 
 	if ((problem = crypto_self_test()) != NULL)
@@ -379,24 +404,36 @@ static int build(const nsp_inputs *inputs, FILE *log, nsp_step step, void *conte
 		return failed(outcome, "The assets cannot be read back", pack_path);
 	remove(pack_path);
 
-	/* the program: ExeFS (main, main.npdm) and RomFS (the assets) */
+	/* the program: ExeFS (main, main.npdm) and RomFS (the assets, the pictures) */
 	tell(step, context, "making the program");
 	exefs_files[0] = (named_file){ "main", work->nso.data, work->nso.size };
 	exefs_files[1] = (named_file){ "main.npdm", work->npdm.data, work->npdm.size };
-	romfs_files[0] = (named_file){ ASSETS_FILE, work->assets.data, work->assets.size };
+	romfs_files[romfs_count++] = (named_file){ ASSETS_FILE, work->assets.data, work->assets.size };
+	for (int picture = 0; picture < PICTURES; picture++)
+	{
+		snprintf(path, sizeof(path), "%s/%s", inputs->pieces, picture_names[picture]);
+		if (read_file(path, &work->pictures[picture]))
+			romfs_files[romfs_count++] = (named_file){ picture_names[picture], work->pictures[picture].data,
+				work->pictures[picture].size };
+	}
 	if (!pfs0_build(exefs_files, 2, &work->exefs) || !section_from_pfs0(&work->exefs, 0x10000, &work->sections[0])
-		|| !romfs_build(romfs_files, 1, &work->romfs) || !section_from_romfs(&work->romfs, &work->sections[1])
+		|| !romfs_build(romfs_files, romfs_count, &work->romfs) || !section_from_romfs(&work->romfs, &work->sections[1])
 		|| !nca_build(&work->keys, NCA_PROGRAM, title_id, work->sections, 2, &work->program_nca, program_hash))
 		return failed(outcome, "There is not memory enough for the program", NULL);
 	buffer_free(&work->exefs);
 	buffer_free(&work->romfs);
 	buffer_free(&work->assets);
+	for (int picture = 0; picture < PICTURES; picture++)
+		buffer_free(&work->pictures[picture]);
 	buffer_free(&work->nso);
 	buffer_free(&work->npdm);
 
 	/* the control data: control.nacp and the icon for each language */
 	tell(step, context, "making the control data");
 	nacp_for_install(work->nacp.data);
+	version = title_version(work->nacp.data);
+	if (log)
+		fprintf(log, "version   %.16s (title version %u)\n", (const char *)work->nacp.data + 0x3060, version);
 	control_files[0] = (named_file){ "control.nacp", work->nacp.data, work->nacp.size };
 	for (int language = 0; language < LANGUAGES; language++)
 		control_files[1 + language] = (named_file){ icon_names[language], work->icon.data, work->icon.size };
@@ -412,7 +449,7 @@ static int build(const nsp_inputs *inputs, FILE *log, nsp_step step, void *conte
 	tell(step, context, "making the content meta");
 	snprintf(cnmt_name, sizeof(cnmt_name), "Application_%016llx.cnmt", (unsigned long long)title_id);
 	meta_files[0].name = cnmt_name;
-	if (!cnmt_build(title_id, program_hash, work->program_nca.size, control_hash, work->control_nca.size,
+	if (!cnmt_build(title_id, version, program_hash, work->program_nca.size, control_hash, work->control_nca.size,
 		&work->cnmt))
 		return failed(outcome, "There is not memory enough for the content meta", NULL);
 	meta_files[0].data = work->cnmt.data;
@@ -451,7 +488,7 @@ int make_nsp(const nsp_inputs *inputs, FILE *log, nsp_step step, void *context, 
 	buffer *const held[] = {
 		&work.nso, &work.npdm, &work.nacp, &work.icon, &work.assets, &work.exefs, &work.romfs, &work.control_romfs,
 		&work.cnmt, &work.meta_pfs0, &work.program_nca, &work.control_nca, &work.meta_nca, &work.nsp,
-		&work.sections[0].data, &work.sections[1].data,
+		&work.sections[0].data, &work.sections[1].data, &work.pictures[0],
 	};
 	int made;
 

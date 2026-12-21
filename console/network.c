@@ -2,9 +2,9 @@
  *    Name:        network.c
  *    Description: the network game: rooms (HOST, JOIN) of up to four devices, each one of the arcade's linked
  *                 cabinets in the room's races, over arcade-lan's linked game (lan/)
- *    Version:     0.2.1
+ *    Version:     0.2.2
  *    Created:     30-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    20-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -32,7 +32,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#define GAME_VERSION        2          /* the datagrams' and the game's: devices of another version are not heard */
+#define GAME_VERSION        3          /* the datagrams' and the game's: devices of another version are not heard (3:
+                                          2.0's, its records' blocks and the rooms' codes) */
 #define BEACON_PORT         27720      /* where the rooms' beacons go, every device's on the network */
 #define MACHINES            4          /* the link's cabinets */
 #define SLOTS               8          /* their seats, the race records */
@@ -58,6 +59,7 @@ static struct
 	char problem[32];          /* what went wrong, for the NETWORK page (once) */
 	lan_room rooms[LAN_ROOMS];             /* the rooms found (JOIN), as of this frame */
 	int room_count;
+	lan_room chosen;           /* JOIN's room whose code is being written (issue 33): as it was chosen */
 	lan_member members[LAN_DEVICES];       /* the room's list (the host first), as of this frame */
 	int member_count;
 
@@ -119,8 +121,8 @@ static void link_set_up(int machine, int machines)
 		RACE(race)->car_number = (uint8_t)(first + seat);
 		SCREEN(screen_block)->car_number = (uint8_t)(first + seat);
 		SCREEN(screen_block)->player = (uint8_t)(first + seat);
-		SCREEN(screen_block)->race = race;
-		SCREEN(screen_block)->race_copy = race_copy_offsets[first + seat] + GAME_VARIABLES;
+		host_of(SCREEN(screen_block))->race = RACE(race);
+		host_of(SCREEN(screen_block))->race_copy = &game->race_copies[first + seat];
 		clear_entries(race);
 		clear_screen_entries(screen_block);
 		memset((uint8_t *)RACE(race) + RACE_PART, 0, RECORD_SIZE - RACE_PART);    /* (race_record_clear's) */
@@ -199,10 +201,10 @@ static void start_race(void)
 
 /* A record from the network, of the slot 'slot': whose it is as the link has it (its machine, its player, its
    car's number), and its numbers that index the game's tables and arrays (the players', the checkpoints', the
-   stages', the cars' and their animations', the course records') kept within them, so that a broken datagram,
-   or a device on the network meaning harm, reaches nothing past them. (Its car's frame is not: an animation
-   keeps no count of its frames; one past them reads on in the game's data, whose pieces stop the game where
-   there is none, as a device that fills the room stops a race) */
+   stages', the cars' and their animations' and frames, the course records') kept within them, so that a broken
+   datagram, or a device on the network meaning harm, reaches nothing past them. (A frame past its animation's
+   read on past the list of its frames, which ends with a null, and stopped the game: on 1.3.2 with "Game data
+   read at ..., where no asset has data", what issue 43 saw at the host's START, on 2.0 with an access violation) */
 static void check_record(struct race *record, int slot)
 {
 	const int players = net.machines * 2;
@@ -239,6 +241,16 @@ static void check_record(struct race *record, int slot)
 		record->record_course = 0u;
 	if (record->state.animation >= SPRITE_ANIMATIONS)
 		record->state.animation = 0u;
+	{
+		const struct sprite_frame *const *const frames = sprite_animations[record->state.animation]->frames;
+
+		for (unsigned frame = 0; frame <= record->state.frame; frame++)
+			if (frames[frame] == NULL)
+			{
+				record->state.frame = 0u;
+				break;
+			}
+	}
 }
 
 /* ---- the blocks ---- */
@@ -342,7 +354,7 @@ static bool player_lost(int player)
 
 static uint32_t copy_of(int player)
 {
-	return race_copy_offsets[player >= 0 && player < SLOTS ? player : 0] + GAME_VARIABLES;
+	return address_of(&game->race_copies[player >= 0 && player < SLOTS ? player : 0]);
 }
 
 static uint8_t *race_order(uint32_t race)
@@ -368,7 +380,7 @@ static void expel_lost(uint32_t race)
    counts of the passes from the screen's (each pass counted there as the host published it) */
 static void host_race_on(uint32_t screen_block, uint32_t old)
 {
-	const uint32_t race = SCREEN(screen_block)->race;
+	const uint32_t race = address_of(host_of(SCREEN(screen_block))->race);
 
 	RACE(race)->racer_count = RACE(old)->racer_count;
 	memcpy(race_order(race), race_order(old), SLOTS);
@@ -402,7 +414,7 @@ static bool follow_host(uint32_t screen_block)
 	if (!player_lost(host))
 	{
 		if (SCREEN(screen_block)->is_host)
-			expel_lost(SCREEN(screen_block)->race);
+			expel_lost(address_of(host_of(SCREEN(screen_block))->race));
 		return false;
 	}
 	for (int index = 0; index < RACE(old)->racer_count && index < SLOTS; index++)
@@ -415,9 +427,9 @@ static bool follow_host(uint32_t screen_block)
 	else if (RACE(copy_of(next))->state.link_pad_5A != HOST_TAKEN)
 		return true;    /* (the new host's record not here yet) */
 	SCREEN(screen_block)->host_player = (uint8_t)next;
-	SCREEN(screen_block)->host_record = copy_of(next);
+	host_of(SCREEN(screen_block))->host_record = RACE(copy_of(next));
 	if (SCREEN(screen_block)->is_host)
-		expel_lost(SCREEN(screen_block)->race);
+		expel_lost(address_of(host_of(SCREEN(screen_block))->race));
 	return false;
 }
 
@@ -505,7 +517,8 @@ static const char *problem_text(const char *problem)
 {
 	static const char *const texts[][2] = {
 		{ "NO ANSWER", "THE ROOM DID NOT ANSWER" }, { "ROOM FULL", "THE ROOM IS FULL" },
-		{ "HOST GONE", "THE ROOM IS GONE" }, { "LEFT OUT", "LEFT OUT OF THE ROOM" } };
+		{ "HOST GONE", "THE ROOM IS GONE" }, { "LEFT OUT", "LEFT OUT OF THE ROOM" },
+		{ "WRONG CODE", "THE ROOM'S CODE IS WRONG" } };
 
 	for (size_t index = 0; index < sizeof(texts) / sizeof(texts[0]); index++)
 		if (strcmp(problem, texts[index][0]) == 0)
@@ -585,7 +598,7 @@ bool console_network_open(void)
 
 void console_network_host(void)
 {
-	if (open_lan() && lan_host(net.lan))
+	if (open_lan() && (console_window_settings.room_code ? lan_host_coded(net.lan) : lan_host(net.lan)))
 		net.member_count = lan_members(net.lan, net.members);    /* (the room's page shows it at once) */
 }
 
@@ -599,6 +612,33 @@ void console_network_join(int room)
 {
 	if (net.lan && lan_role_of(net.lan) == LAN_SEARCHING && room >= 0 && room < net.room_count)
 		lan_join(net.lan, &net.rooms[room]);
+}
+
+bool console_network_room_coded(int room)
+{
+	return room >= 0 && room < net.room_count && net.rooms[room].coded;
+}
+
+void console_network_choose_room(int room)
+{
+	if (room >= 0 && room < net.room_count)
+		net.chosen = net.rooms[room];
+}
+
+void console_network_join_chosen(const char *code)
+{
+	if (net.lan && lan_role_of(net.lan) == LAN_SEARCHING)
+		lan_join_coded(net.lan, &net.chosen, code);
+}
+
+const char *console_network_code_letters(void)
+{
+	return LAN_CODE_LETTERS;
+}
+
+bool console_network_code(char code[CONSOLE_ROOM_CODE_LENGTH + 1])
+{
+	return net.lan && lan_code(net.lan, code);
 }
 
 void console_network_leave(void)
@@ -656,7 +696,8 @@ int console_network_room_count(void)
 
 void console_network_room(int room, char *text, size_t size)
 {
-	snprintf(text, size, "%-8s %d/%d", net.rooms[room].name, net.rooms[room].devices, MACHINES);
+	snprintf(text, size, "%-8s %d/%d%s", net.rooms[room].name, net.rooms[room].devices, MACHINES,
+		net.rooms[room].coded ? " CODE" : "");
 }
 
 bool console_network_room_full(int room)
@@ -761,9 +802,9 @@ void console_network_describe(char *text, size_t size)
 	int at = snprintf(text, size, "%s%s, %d members", roles[role()], console_network_hosting() ? " (host)" : "",
 		net.member_count);
 
-	if (net.linked && SCREEN(SCREEN_1)->host_record && at > 0 && (size_t)at < size)
+	if (net.linked && host_of(SCREEN(SCREEN_1))->host_record && at > 0 && (size_t)at < size)
 	{
-		const uint32_t host = SCREEN(SCREEN_1)->host_record;
+		const uint32_t host = address_of(host_of(SCREEN(SCREEN_1))->host_record);
 
 		at += snprintf(text + at, size - (size_t)at, ", machine %d of %d, host player %u%s, racers %u, time %u, left %u,"
 			" segments", net.machine, net.machines, SCREEN(SCREEN_1)->host_player, SCREEN(SCREEN_1)->is_host ? " (this)" : "",

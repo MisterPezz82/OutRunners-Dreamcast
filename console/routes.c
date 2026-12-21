@@ -2,19 +2,20 @@
  *    Name:        routes.c
  *    Description: & KNUCKLES' routes: REVERSE, from a goal the player picks back to the pre-stage, and FULL,
  *                 the 31 stages one after another from the pre-stage to the last goal
- *    Version:     0.1.3
+ *    Version:     0.2.0
  *    Created:     29-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
  *    The game builds its road from a course (stage_courses: a stage's runs, then its fork's two branches,
  *    each a short branch road that jumps to the next stage's course) and starts the roadside objects from a
- *    stream a stage (road_object_streams), both read through data_at. The routes give it courses of their
- *    own, at addresses the program has no data at (data_elsewhere): each stage's runs as they are, then a
- *    fork whose two branches lead where the route goes, through copies of the game's branch roads; the
- *    game's own course builder then takes the route (the fork's stages into route_stage, its STAGE label,
- *    palettes, arrow), and the roadside objects follow each stage's own stream.
+ *    stream a stage (road_object_streams), both the loader's native records, linked by pointers. The routes
+ *    give it courses of their own, records of the same kinds: each stage's runs as they are, then a fork
+ *    whose two branches lead where the route goes, through copies of the game's branch roads; the game's own
+ *    course builder then takes the route (the fork's stages into route_stage, its STAGE label, palettes,
+ *    arrow), and the roadside objects follow each stage's own stream. Their places have addresses the
+ *    program has no data at, for the state's projection (address_elsewhere, and back data_elsewhere).
  *
  *    REVERSE: each fork leads to the stage's parents (the stages whose forks lead to it: fork_next_stages);
  *    the goal stages fork where their goal was; the pre-stage finishes where its fork was, with a long run
@@ -41,12 +42,12 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "game.h"
 #include "s32/video.h"
 
-#define ROUTE_DATA          0x900000u    /* the routes' courses and streams, for data_at (data_elsewhere) */
-#define ROUTE_DATA_SIZE     0x20000u
+#define ROUTE_DATA          0x900000u    /* the routes' records' places, for the projection (address_elsewhere) */
 #define STAGES              0x1F
 #define FIRST_GOAL          0x15
 #define LAST_STAGE          0x1E         /* KENYA: FULL's goal */
@@ -65,6 +66,7 @@
 #define LONG_RUN            16384        /* past a finish, as the goal stages' courses go on */
 #define SHARED_RECORDS      0x02D900u    /* the stream records the stages share (fork, checkpoint) from here */
 #define START_LINE_KINDS    16           /* the start line's objects' records, at most */
+#define BACKGROUND_FADE_FRAMES 24        /* a route's change of background: the old one faded out (0.4 s) */
 
 enum
 {
@@ -91,22 +93,28 @@ enum
 	ROUTE_FULL
 };
 
+#define COURSE_ENTRIES      24576        /* the routes' course records, at most (both routes' 31 stages and roads) */
+#define STREAM_ENTRIES      2048         /* and their stream records */
+
 typedef struct
 {
 	bool built;
-	uint32_t courses[STAGES];          /* each stage's course on the route */
-	uint32_t goal_streams[GOALS];      /* each goal stage's stream (FULL: but the last's) */
+	const struct course_entry *courses[STAGES];                /* each stage's course on the route */
+	const struct road_object_stream_entry *goal_streams[GOALS];    /* each goal stage's stream (FULL: but the last's) */
 } route;
 
 static struct
 {
-	uint8_t data[ROUTE_DATA_SIZE];
-	uint32_t used;
+	struct course_entry courses[COURSE_ENTRIES];
+	struct road_object_stream_entry streams[STREAM_ENTRIES];
+	uint32_t courses_used, streams_used;
+	struct course_entry *course_last;              /* the record the next one written follows, or NULL */
+	struct road_object_stream_entry *stream_last;
 	bool shared_built;
-	uint32_t branch_streams[2];        /* stage 1's, moved to a goal stage's fork */
+	const struct road_object_stream_entry *branch_streams[2];    /* stage 1's, moved to a goal stage's fork */
 	route reverse;
 	route full;
-	uint32_t finish_stream;            /* REVERSE's pre-stage's */
+	const struct road_object_stream_entry *finish_stream;        /* REVERSE's pre-stage's */
 	uint8_t parents[STAGES][2];        /* REVERSE's: by branch (the same twice for one parent) */
 	int running;                       /* ROUTE_* of the game started */
 	int goal;                          /* REVERSE: the picked goal's stage */
@@ -125,277 +133,284 @@ static struct
 	int start_line_kinds;
 } routes;
 
-/* ---- the routes' data, at ROUTE_DATA ---- */
+/* ---- the routes' records: native ones, as the loader makes the game's (game_record_kinds), their places
+   addresses from ROUTE_DATA on for the state's projection (address_elsewhere) and back (data_elsewhere) ---- */
+
+#define STREAMS_DATA (ROUTE_DATA + (uint32_t)sizeof routes.courses)
 
 static const uint8_t *route_data(uint32_t address)
 {
-	const uint32_t offset = address - ROUTE_DATA;
-
-	return address >= ROUTE_DATA && offset < routes.used ? &routes.data[offset] : NULL;
+	if (address >= ROUTE_DATA && address - ROUTE_DATA < routes.courses_used * sizeof *routes.courses)
+		return (const uint8_t *)routes.courses + (address - ROUTE_DATA);
+	if (address >= STREAMS_DATA && address - STREAMS_DATA < routes.streams_used * sizeof *routes.streams)
+		return (const uint8_t *)routes.streams + (address - STREAMS_DATA);
+	return NULL;
 }
 
-/* (and back: the address of a place of it a pointer the C keeps points at) */
+/* (and back: the address of a place of them a pointer the C keeps points at) */
 static uint32_t route_address(const void *pointer)
 {
-	const uintptr_t offset = (uintptr_t)pointer - (uintptr_t)routes.data;
+	const uintptr_t course = (uintptr_t)pointer - (uintptr_t)routes.courses;
+	const uintptr_t stream = (uintptr_t)pointer - (uintptr_t)routes.streams;
 
-	return offset < routes.used ? ROUTE_DATA + (uint32_t)offset : 0u;
+	if (course < routes.courses_used * sizeof *routes.courses)
+		return ROUTE_DATA + (uint32_t)course;
+	if (stream < routes.streams_used * sizeof *routes.streams)
+		return STREAMS_DATA + (uint32_t)stream;
+	return 0u;
 }
 
-static uint32_t here(void)
+/* A course record more, after the last one written unless 'first' (a course of its own starts) */
+static struct course_entry *course_put(const struct course_entry *from, bool first)
 {
-	return ROUTE_DATA + routes.used;
+	static struct course_entry end;    /* (no room: the course ends there; the counts keep them all) */
+	struct course_entry *entry = routes.courses_used < COURSE_ENTRIES ? &routes.courses[routes.courses_used++] : &end;
+
+	*entry = *from;
+	entry->next = NULL;
+	if (!first && routes.course_last)
+		routes.course_last->next = entry;
+	routes.course_last = entry;
+	return entry;
 }
 
-static void put8(uint32_t value)
+static struct course_entry *course_command(int command, bool first)
 {
-	if (routes.used < ROUTE_DATA_SIZE)
-		routes.data[routes.used++] = (uint8_t)value;
+	const struct course_entry entry = { .length = (int16_t)-command };
+
+	return course_put(&entry, first);
 }
 
-static void put16(uint32_t value)
+/* A stream record more, after the last one written unless 'first'; its place moved by 'shift' */
+static struct road_object_stream_entry *stream_put(const struct road_object_stream_entry *from, int shift, bool first)
 {
-	put8(value);
-	put8(value >> 8);
-}
+	static struct road_object_stream_entry end = { .command = 2 };
+	struct road_object_stream_entry *entry = routes.streams_used < STREAM_ENTRIES ? &routes.streams[routes.streams_used++] : &end;
 
-static void put32(uint32_t value)
-{
-	put16(value);
-	put16(value >> 16);
-}
-
-static uint8_t byte_at(uint32_t address)
-{
-	return data_at(address)[0];
-}
-
-static int16_t s16_at(uint32_t address)
-{
-	return (int16_t)(byte_at(address) | byte_at(address + 1u) << 8);
-}
-
-static uint32_t u32_at(uint32_t address)
-{
-	return byte_at(address) | (uint32_t)byte_at(address + 1u) << 8 | (uint32_t)byte_at(address + 2u) << 16
-		| (uint32_t)byte_at(address + 3u) << 24;
-}
-
-static void copy(uint32_t from, uint32_t count)
-{
-	for (uint32_t index = 0; index < count; index++)
-		put8(byte_at(from + index));
+	*entry = *from;
+	entry->position = (int16_t)(from->position + shift);
+	if (from->command == STREAM_OBJECT)
+		entry->next = NULL;    /* (an object's: the one written after it; the others' as the game's) */
+	if (!first && routes.stream_last)
+		routes.stream_last->next = entry;
+	routes.stream_last = entry;
+	return entry;
 }
 
 /* ---- the courses ---- */
 
-/* The size of the course record at 'place' (its command or a run), 0 for the end, a fork, a goal, a jump */
-static uint32_t record_size(uint32_t place)
+/* Whether the course record is one a stage's course is copied with (a run, a stage, a level or straight
+   road): not the end, a fork, a goal, a jump */
+static bool copied(const struct course_entry *entry)
 {
-	const int16_t length = s16_at(place);
-
-	if (length > 0)
-		return 6;    /* a run: its length, pitch and heading steps, width code, road event */
-	switch (-length)
-	{
-		case COURSE_STAGE: return 4;
-		case COURSE_PITCH_0:
-		case COURSE_HEADING_0: return 6;
-		default: return 0;
-	}
+	return entry->length > 0 || entry->length == -COURSE_STAGE || entry->length == -COURSE_PITCH_0
+		|| entry->length == -COURSE_HEADING_0;
 }
 
-/* A stage's course up to its fork or goal (not those), its jumps followed: copied as it is when 'copying';
-   the place of the record it stops at */
-static uint32_t course_end(uint32_t course, bool copying)
+/* A stage's course up to its fork or goal (not those), its jumps followed: copied as it is when 'copying'
+   (its first record a course of its own); the record it stops at */
+static const struct course_entry *course_end(const struct course_entry *entry, bool copying)
 {
-	uint32_t size;
+	bool first = true;
 
 	for (;;)
 	{
-		if (s16_at(course) == -COURSE_JUMP)
+		if (entry->length == -COURSE_JUMP)
 		{
-			course = u32_at(course + 2u);
+			entry = entry->next;
 			continue;
 		}
-		if ((size = record_size(course)) == 0)
-			return course;
+		if (!copied(entry))
+			return entry;
 		if (copying)
-			copy(course, size);
-		course += size;
+			course_put(entry, first);
+		first = false;
+		entry = entry->next;
 	}
 }
 
-/* Room for a fork in the course being written: its place */
-static uint32_t fork_room(void)
+/* A fork after the course being written, its branches (fork_write's) to come: the branches' record */
+static struct course_entry *fork_room(void)
 {
-	const uint32_t place = here();
+	struct course_entry *const fork = course_command(COURSE_FORK, false);
+	const struct course_entry none = { 0 };
+	struct course_entry *const branches = course_put(&none, false);
 
-	for (int byte = 0; byte < 12; byte++)
-		put8(0);
-	return place;
+	fork->next = branches;
+	branches->next = NULL;
+	routes.course_last = NULL;
+	return branches;
 }
 
-/* The fork at 'place' (fork_room's): its branches' stages and their branch roads */
-static void fork_write(uint32_t place, const uint8_t stages[2], const uint32_t roads[2])
+/* The fork's branches ('branches', fork_room's): their stages and their branch roads */
+static void fork_write(struct course_entry *branches, const uint8_t stages[2], const struct course_entry *const roads[2])
 {
-	const uint32_t used = routes.used;
-
-	routes.used = place - ROUTE_DATA;
-	put16((uint32_t)(uint16_t)-COURSE_FORK);
-	put8(stages[0]);
-	put8(stages[1]);
-	put32(roads[0]);
-	put32(roads[1]);
-	routes.used = used;
+	for (int branch = 0; branch < 2; branch++)
+	{
+		branches->branch_stages[branch] = stages[branch];
+		branches->branch_courses[branch] = roads[branch];
+	}
 }
 
 /* The pre-stage's course for REVERSE: its runs, then its finish where its fork was (the track's choice), and
    a long run past it to the end, as a goal's */
-static void copy_finish_course(uint32_t course)
+static const struct course_entry *copy_finish_course(const struct course_entry *course)
 {
+	const uint32_t first = routes.courses_used;
+	const struct course_entry run = { .length = LONG_RUN, .width_code = 5u };    /* (straight, flat, no event) */
+
 	course_end(course, true);
-	put16((uint32_t)(uint16_t)-COURSE_GOAL);
-	put16(LONG_RUN);
-	put32(0x00050000u);    /* (straight, flat, width code 5, no event) */
-	put16(COURSE_END);
+	course_command(COURSE_GOAL, false);
+	course_put(&run, false);
+	course_command(COURSE_END, false);
+	routes.course_last = NULL;
+	return &routes.courses[first];
+}
+
+/* A stage's course, copied, with a fork after it: the course (its first record) */
+static const struct course_entry *copy_course(const struct course_entry *course, struct course_entry **branches)
+{
+	const uint32_t first = routes.courses_used;
+
+	course_end(course, true);
+	*branches = fork_room();
+	return &routes.courses[first];
 }
 
 /* One of 'stage''s fork's branch roads (branch 1 the mirror of branch 0) that leads to 'course' */
-static uint32_t branch_road(int stage, int branch, uint32_t course)
+static const struct course_entry *branch_road(int stage, int branch, const struct course_entry *course)
 {
-	const uint32_t fork = course_end(stage_courses[stage], false);
-	const uint32_t start = here();
-	uint32_t road = u32_at(fork + 2u + 2u + 4u * (uint32_t)branch), size;
+	const struct course_entry *const fork = course_end(stage_courses[stage], false);
+	const struct course_entry *road = fork->next->branch_courses[branch];
+	const uint32_t first = routes.courses_used;
+	bool starting = true;
 
-	while ((size = record_size(road)) != 0)
-	{
-		copy(road, size);
-		road += size;
-	}
-	put16((uint32_t)(uint16_t)-COURSE_JUMP);
-	put32(course);
-	return start;
+	for (; copied(road); road = road->next, starting = false)
+		course_put(road, starting);
+	course_command(COURSE_JUMP, starting)->next = course;
+	routes.course_last = NULL;
+	return &routes.courses[first];
 }
 
 /* ---- the streams ---- */
 
-/* Stage 1's stream, from its first record: the place of its fork command */
-static uint32_t stage_1_fork(void)
+/* Stage 1's stream, from its first record: its fork command */
+static const struct road_object_stream_entry *stage_1_fork(void)
 {
-	uint32_t entry = road_object_streams[1];
+	const struct road_object_stream_entry *entry = road_object_streams[1];
 
-	while (s16_at(entry + 2u) == STREAM_OBJECT)
-		entry += 12u;
+	while (entry->command == STREAM_OBJECT)
+		entry = entry->next;
 	return entry;
 }
 
 /* One of stage 1's branch streams (fork signs, the branch not taken), its places moved by 'shift', to its
    end */
-static uint32_t branch_stream(int branch, int shift)
+static const struct road_object_stream_entry *branch_stream(int branch, int shift)
 {
-	const uint32_t start = here();
-	uint32_t entry = u32_at(stage_1_fork() + 4u + 4u * (uint32_t)branch);
+	const struct road_object_stream_entry *entry = stage_1_fork()->next->branch_streams[branch];
+	const uint32_t first = routes.streams_used;
 
-	for (;;)
+	for (bool starting = true;; entry = entry->next, starting = false)
 	{
-		const uint16_t command = (uint16_t)s16_at(entry + 2u);
-
-		put16((uint32_t)(s16_at(entry) + shift));
-		put16(command);
-		if (command != STREAM_OBJECT)
+		stream_put(entry, shift, starting);
+		if (entry->command != STREAM_OBJECT)
 			break;
-		copy(entry + 4u, 8);
-		entry += 12u;
 	}
-	return start;
+	routes.stream_last = NULL;
+	return &routes.streams[first];
 }
 
 /* One of the pre-stage's start line's objects into a stream, with the console's handler
    (presentation_start_line_update, which runs the object's own and draws it in the pre-stage's colours); its
-   own handler kept by its record, as the function's number. The game's stream takes CONSOLE_CODE_START_LINE,
-   no function's address, as NO_FUNCTION: road_object_stream_read gives those objects the console's handler
-   (all of them, as before handlers were numbers: one whose record START_LINE_KINDS left out does nothing) */
-static void put_start_line_object(uint32_t entry)
+   own handler kept by its record */
+static void put_start_line_object(const struct road_object_stream_entry *entry, bool first)
 {
-	const uint32_t handler = u32_at(entry + 4u), record = u32_at(entry + 8u);
 	int kind;
 
-	for (kind = 0; kind < routes.start_line_kinds && routes.start_line[kind].record != record; kind++)
+	for (kind = 0; kind < routes.start_line_kinds && routes.start_line[kind].record != entry->parameter; kind++)
 		;
 	if (kind == routes.start_line_kinds && kind < START_LINE_KINDS)
 	{
-		routes.start_line[kind].record = record;
-		routes.start_line[kind].handler = function_number(handler);
+		routes.start_line[kind].record = entry->parameter;
+		routes.start_line[kind].handler = entry->handler;
 		routes.start_line_kinds++;
 	}
-	copy(entry, 4);
-	put32(CONSOLE_CODE_START_LINE);
-	put32(record);
+	stream_put(entry, 0, first)->handler = CONSOLE_CODE_START_LINE;
 }
 
 /* A goal stage's stream to a fork where its goal was: its own objects before its goal's approach (REVERSE,
    which starts there: the pre-stage's start line among them, its gate and lights, flagman, balloons and
    crowd), stage 1's fork objects moved to the fork, and the fork with stage 1's branch streams moved alike */
-static uint32_t goal_stream(int stage, bool start_line)
+static const struct road_object_stream_entry *goal_stream(int stage, bool start_line)
 {
 	const int shift = GOAL_FORK - STAGE_FORK;
-	const uint32_t start = here();
-	uint32_t entry = road_object_streams[stage];
-	uint32_t line = road_object_streams[0];
+	const uint32_t first = routes.streams_used;
+	const struct road_object_stream_entry *entry = road_object_streams[stage];
+	const struct road_object_stream_entry *line = road_object_streams[0];
+	struct road_object_stream_entry fork = { .position = GOAL_FORK, .command = STREAM_FORK };
+	struct road_object_stream_entry branches = { 0 };
+	bool starting = true;
 
-	while (s16_at(entry + 2u) == STREAM_OBJECT && s16_at(entry) < GOAL_APPROACH)
+	while (entry->command == STREAM_OBJECT && entry->position < GOAL_APPROACH)
 	{
 		/* (the two streams merged by place: the reader takes them in order) */
-		while (start_line && s16_at(line) < START_OBJECTS_TO && s16_at(line) <= s16_at(entry))
+		while (start_line && line->position < START_OBJECTS_TO && line->position <= entry->position)
 		{
-			put_start_line_object(line);
-			line += 12u;
+			put_start_line_object(line, starting);
+			starting = false;
+			line = line->next;
 		}
-		copy(entry, 12);
-		entry += 12u;
+		stream_put(entry, 0, starting);
+		starting = false;
+		entry = entry->next;
 	}
-	for (entry = road_object_streams[1]; s16_at(entry + 2u) == STREAM_OBJECT; entry += 12u)
+	for (entry = road_object_streams[1]; entry->command == STREAM_OBJECT; entry = entry->next)
 	{
-		const uint32_t parameter = u32_at(entry + 8u);
-
-		if (s16_at(entry) < FORK_OBJECTS_FROM || (parameter != 0u && parameter < SHARED_RECORDS))
+		if (entry->position < FORK_OBJECTS_FROM || (entry->parameter != 0u && entry->parameter < SHARED_RECORDS))
 			continue;    /* (stage 1's own scenery) */
-		put16((uint32_t)(s16_at(entry) + shift));
-		copy(entry + 2u, 10);
+		stream_put(entry, shift, starting);
+		starting = false;
 	}
-	put16(GOAL_FORK);
-	put16(STREAM_FORK);
-	put32(routes.branch_streams[0]);
-	put32(routes.branch_streams[1]);
-	return start;
+	branches.branch_streams[0] = routes.branch_streams[0];
+	branches.branch_streams[1] = routes.branch_streams[1];
+	{
+		/* (the fork's branches after it, as the loader makes them: no place, no command) */
+		struct road_object_stream_entry *const fork_entry = stream_put(&fork, 0, starting);
+
+		fork_entry->next = stream_put(&branches, 0, true);
+	}
+	routes.stream_last = NULL;
+	return &routes.streams[first];
 }
 
 /* The pre-stage's stream for REVERSE, which finishes there: its objects past its start line and before its
    fork's (the fork camera, the WEST/EAST panel, the sign, the checkpoint gate), then a goal stage's finish
    (the flags of its approach, its flagman and gate, the crowd and parade past it) moved to its fork */
-static uint32_t finish_stream(void)
+static const struct road_object_stream_entry *finish_stream(void)
 {
 	const int shift = PRE_STAGE_FORK - GOAL_FORK;
-	const uint32_t start = here();
-	uint32_t entry;
+	const uint32_t first = routes.streams_used;
+	const struct road_object_stream_entry *entry;
+	bool starting = true;
 
-	for (entry = road_object_streams[0]; s16_at(entry + 2u) == STREAM_OBJECT; entry += 12u)
-		if (s16_at(entry) >= START_OBJECTS_TO && s16_at(entry) < FORK_OBJECTS_FROM_0)
-			copy(entry, 12);
-	for (entry = road_object_streams[FIRST_GOAL];; entry += 12u)
+	for (entry = road_object_streams[0]; entry->command == STREAM_OBJECT; entry = entry->next)
+		if (entry->position >= START_OBJECTS_TO && entry->position < FORK_OBJECTS_FROM_0)
+		{
+			stream_put(entry, 0, starting);
+			starting = false;
+		}
+	for (entry = road_object_streams[FIRST_GOAL];; entry = entry->next)
 	{
-		const uint16_t command = (uint16_t)s16_at(entry + 2u);
-
-		if (s16_at(entry) < GOAL_APPROACH && command == STREAM_OBJECT)
+		if (entry->position < GOAL_APPROACH && entry->command == STREAM_OBJECT)
 			continue;
-		put16((uint32_t)(s16_at(entry) + shift));
-		put16(command);
-		if (command != STREAM_OBJECT)
+		stream_put(entry, shift, starting);
+		starting = false;
+		if (entry->command != STREAM_OBJECT)
 			break;    /* (its end: the reader stops there) */
-		copy(entry + 4u, 8);
 	}
-	return start;
+	routes.stream_last = NULL;
+	return &routes.streams[first];
 }
 
 /* ---- building them, once each ---- */
@@ -419,7 +434,7 @@ static void build_shared(void)
 static void build_reverse(void)
 {
 	route *const reverse = &routes.reverse;
-	uint32_t forks[STAGES];
+	struct course_entry *forks[STAGES] = { NULL };
 	bool found[STAGES] = { false };
 
 	if (reverse->built)
@@ -442,20 +457,12 @@ static void build_reverse(void)
 		}
 
 	/* each stage's course, with room for its fork (the pre-stage's ends at its finish) */
-	for (int stage = 0; stage < STAGES; stage++)
-	{
-		reverse->courses[stage] = here();
-		if (stage == 0)
-		{
-			copy_finish_course(stage_courses[0]);
-			continue;
-		}
-		course_end(stage_courses[stage], true);
-		forks[stage] = fork_room();
-	}
+	reverse->courses[0] = copy_finish_course(stage_courses[0]);
+	for (int stage = 1; stage < STAGES; stage++)
+		reverse->courses[stage] = copy_course(stage_courses[stage], &forks[stage]);
 	for (int stage = 1; stage < STAGES; stage++)
 	{
-		uint32_t roads[2];
+		const struct course_entry *roads[2];
 
 		for (int branch = 0; branch < 2; branch++)
 			roads[branch] = branch_road(1, branch, reverse->courses[routes.parents[stage][branch]]);
@@ -470,7 +477,7 @@ static void build_reverse(void)
 static void build_full(void)
 {
 	route *const full = &routes.full;
-	uint32_t forks[STAGES];
+	struct course_entry *forks[STAGES] = { NULL };
 
 	if (full->built)
 		return;
@@ -479,16 +486,12 @@ static void build_full(void)
 
 	/* each stage's course but the last's, with room for its fork; the last's the game's, to its goal */
 	for (int stage = 0; stage < LAST_STAGE; stage++)
-	{
-		full->courses[stage] = here();
-		course_end(stage_courses[stage], true);
-		forks[stage] = fork_room();
-	}
+		full->courses[stage] = copy_course(stage_courses[stage], &forks[stage]);
 	full->courses[LAST_STAGE] = stage_courses[LAST_STAGE];
 	for (int stage = 0; stage < LAST_STAGE; stage++)
 	{
 		const uint8_t next[2] = { (uint8_t)(stage + 1), (uint8_t)(stage + 1) };
-		uint32_t roads[2];
+		const struct course_entry *roads[2];
 
 		/* (a goal stage has no branch roads of its own: stage 1's, as its stream's fork objects) */
 		for (int branch = 0; branch < 2; branch++)
@@ -569,14 +572,14 @@ void console_full_start(void)
    the start line's gate and stands take theirs from it, the stage's own scenery the board's */
 static void start_line_colours(void)
 {
-	const uint32_t block = scene_palettes[0];
-	const uint32_t place = (uint32_t)(byte_at(block) | byte_at(block + 1u) << 8) / 2u;
-	const uint32_t count = (uint32_t)(byte_at(block + 2u) | byte_at(block + 3u) << 8) / 2u;
+	const struct palette_block *const block = scene_palettes[0];
+	const uint32_t place = block->place / 2u;
+	const uint32_t count = block->length / 2u;
 
 	for (uint32_t index = 0; index < count; index++)
 	{
 		const uint32_t entry = place + index;
-		uint16_t colour = (uint16_t)(byte_at(block + 4u + 2u * index) | byte_at(block + 5u + 2u * index) << 8);
+		uint16_t colour = block->colours[index];
 
 		if (entry & 0x4000u)
 		{
@@ -611,7 +614,7 @@ static uint32_t start_line_handler(uint32_t handler)
 void presentation_start_line_update(void)
 {
 	const uint32_t record = current_object->parameter;
-	const uint32_t first = screen->sprite_list_last + 0x10u;
+	const uint32_t first = SPRITE_LIST_LAST(screen) + 0x10u;
 
 	for (int kind = 0; kind < routes.start_line_kinds; kind++)
 		if (routes.start_line[kind].record == record)
@@ -619,7 +622,7 @@ void presentation_start_line_update(void)
 			call_function(start_line_handler(routes.start_line[kind].handler));
 			break;
 		}
-	for (uint32_t sprite = first; sprite <= screen->sprite_list_last; sprite += 0x10u)
+	for (uint32_t sprite = first; sprite <= SPRITE_LIST_LAST(screen); sprite += 0x10u)
 		if ((SPRITE_WORDS(sprite)[0] >> 14) == 0u)    /* (a sprite, not the group's jump) */
 		{
 			SPRITE_WORDS(sprite)[1] |= S32_SPRITE_EXTRA_PALETTE;
@@ -645,7 +648,7 @@ static void fold_objects(uint32_t handler, uint32_t offset, int fold)
    the race's time to the last checkpoint taken out into FULL's total */
 static void full_fold(void)
 {
-	const uint32_t race = screen->race, race_copy = screen->race_copy;
+	const uint32_t race = address_of(host_of(screen)->race), race_copy = address_of(host_of(screen)->race_copy);
 	const int stage = screen->route_stage;
 	const uint8_t player = screen->player;
 	uint32_t time;
@@ -710,7 +713,7 @@ static void full_total(void)
 	letters = snprintf(text, sizeof text, "%u'%02u\"%02u", (unsigned)(time / 6000u), (unsigned)(time / 100u % 60u),
 		(unsigned)(time % 100u));
 	for (int letter = 0; letter <= letters; letter++)
-		OBJECT_TEXT_CHARACTERS(goal + 0x86u)[letter] = (uint8_t)text[letter];
+		OBJECT_TEXT_CHARACTERS(goal + (uint32_t)offsetof(struct object, goal.text.characters))[letter] = (uint8_t)text[letter];
 }
 
 /* On the left seat's frame, before its game mode's code: REVERSE's goal picked on the route map once the
@@ -739,7 +742,7 @@ bool console_routes_frame(uint32_t mode, uint32_t pressed)
 		if (routes.given_goal == 0)
 		{
 			if (!console_route_select_running())
-				console_route_select_start(RACE_MODEL(RACE(screen->race)));
+				console_route_select_start(RACE_MODEL(host_of(screen)->race));
 			switch (console_route_select_frame(pressed))
 			{
 				case ROUTE_SELECT_START:
@@ -771,7 +774,7 @@ bool console_routes_frame(uint32_t mode, uint32_t pressed)
 void player_car_start_course(void)
 {
 	uint16_t width_code;
-	uint32_t course;
+	const struct course_entry *entry;
 
 	if (!route_here())
 	{
@@ -779,10 +782,10 @@ void player_car_start_course(void)
 		return;
 	}
 	/* (as the game's, from the route's course) */
-	move_halfwords(address_of(screen) + 0x2000u, zero_block_ADDRESS, 0x200u);
-	course = route_running()->courses[screen->first_stage];
-	player_car->course = course;
-	width_code = COURSE_START(course)->width_code;
+	memset(&screen->road_segments[0], 0, 0x400u);
+	entry = route_running()->courses[screen->first_stage];
+	host_of(player_car)->course_entry = entry;
+	width_code = entry->next->width_code;
 	player_car->width_code = (uint8_t)width_code;
 	player_car->road_width = width_code * 0xB0u;
 	player_car->prebuilt_segments = screen->draw_distance >> 7;
@@ -806,19 +809,17 @@ void road_object_stream_read(void)
 	if (reverse && current_object->state == 0u && stage >= FIRST_GOAL && stage < STAGES)
 	{
 		current_object->state = 1u;
-		current_object->road_object_stream.stream = routes.reverse.goal_streams[stage - FIRST_GOAL];
+		host_of(current_object)->road_object_stream.stream = routes.reverse.goal_streams[stage - FIRST_GOAL];
 	}
 	if (current_object->state == 2u && current_object->road_object_stream.stage == stage
 		&& ((reverse && stage == 0) || (full && stage >= FIRST_GOAL && stage < LAST_STAGE)))
 	{
 		current_object->state = 1u;
 		current_object->road_object_stream.stage_start = player_car->built_segments;
-		current_object->road_object_stream.stream = reverse ? routes.finish_stream
+		host_of(current_object)->road_object_stream.stream = reverse ? routes.finish_stream
 			: routes.full.goal_streams[stage - FIRST_GOAL];
 	}
 	original_road_object_stream_read();
-	for (uint32_t object = console_find_object(NO_FUNCTION, 0u); object; object = console_find_object(NO_FUNCTION, object))
-		OBJECT(object)->handler = CONSOLE_CODE_START_LINE;    /* (a start line's, from the console's stream) */
 }
 
 /* The background's page word, as the game writes it: its two halves, the upper pages the low one */
@@ -833,6 +834,12 @@ static void set_page_word(struct tilemap_pages *pages, uint32_t word)
 	pages->lower_pages = (uint16_t)(word >> 16u);
 }
 
+/* The view's turn from the road, signed (the car's view_yaw, 12 bits) */
+static int view_turn(void)
+{
+	return (int16_t)((uint32_t)player_car->view_yaw << 4) >> 4;
+}
+
 /* WIDE's background through a change: the game's own, its last two swaps once WIDE's sides are past them too.
    A change's page words are a set of four (background_page_words), one a step of the view's turn away and
    back: the background the race leaves, whole (the first four of the new one's nine pages); with the turn
@@ -842,82 +849,130 @@ static void set_page_word(struct tilemap_pages *pages, uint32_t word)
    in the half still in sight. Those turns are the 320 columns' (the view is 160 at each side of the turn),
    so WIDE's sides showed the last two swaps half done (the clouds cut): here their page words wait until the
    turn is back the side's columns more, where the wider view is past the column too. The first cannot wait
-   (the turn reaches about 2A8): the columns a side shows of its column change as the game swaps it, to the
-   joining page's, which goes on from the other column as the old one did. On a route's change that takes the
-   other set (turn_background_pages) the joining page is in the column it was not drawn for and its swap for
-   the new one's shows in the 320 columns whenever it comes: that one does not wait, the middle as 4:3's */
+   for more turn (the turn reaches about 2A8, and a side shows that column at any turn). The joining page
+   there is the new background's sky, flat, and the old background's sky fades to it from the game's swap
+   (background_leaving_fades): a side showed the two cut at the column's edge, the old clouds too, as the
+   view stayed turned (issue 71: about two hundred frames, a strip of the side's width at the fork). Its page
+   word waits for the game's palette fades to be over, the two skies the same, and the joining page comes in
+   over the old one in a short fade (s32_video_fade_tilemap, as a route's change; the two the same in the
+   320 columns while the turn is past 2A0): its clouds end in a cut, which the game shows in its 320 columns
+   as the view comes back. Should the view come back first, it comes in at 2A6 on the way back
+   (WIDE_FIRST_SWAP_BACK), still past the game's 2A0, without the fade, which would show in the 320 columns
+   there. (A route's change at a fork puts no page word after its first: route_background_pages) */
+#define WIDE_FIRST_SWAP_BACK 0x2A6    /* (the turn comes back a few a frame: the 320 columns' 2A0 not passed) */
+
 static struct waiting_page_word
 {
 	uint32_t object;    /* the background whose page word waits (its address), or 0 */
 	uint32_t word;      /* the page word the game wrote */
 	int turn;           /* the turn it waits for: this at most */
-	bool other_set;     /* the change's set is the turn's, not its background's own */
+	int most;           /* the first swap's: the most the turn has been since (its way back), else -1 */
 } wide_page_words[2];   /* by screen */
 
-/* 'starting': the background was being set up (a race's first frame); 'changing': it was in a change, its
-   page word 'pages_before' then; 'other_set': the turn took the change's other set this frame */
-static void wide_background_pages(bool starting, bool changing, bool other_set, uint32_t pages_before)
+/* Whether the game's fades of the background the race leaves go on (background_leaving_fades: the screen's
+   start_palette_fade objects at their palettes; the road's go on longer) */
+static bool leaving_fades_on(void)
 {
-	const uint32_t written = current_object->race_background.next_page_words - 4u;
-	struct tilemap_pages *const pages = TILEMAP_PAGES(current_object->race_background.page_word_address);
+	static const uint32_t handlers[2] = { FUNCTION_palette_fade_prepare, FUNCTION_palette_fade_step };
+	const struct palette_fade_list *const fade_list = background_leaving_fades[current_object->race_background.background];
+	const uint32_t fades = fade_list != NULL ? fade_list->length / 0xCu : 0u;
+
+	for (int handler = 0; handler < 2; handler++)
+		for (uint32_t object = console_find_object(handlers[handler], 0u); object;
+			object = console_find_object(handlers[handler], object))
+			for (uint32_t fade = 0; fade < fades; fade++)
+				if (host_of(OBJECT(object))->palette_fade.upload.entry.place == fade_list->fades[fade].palette_offset)
+					return true;
+	return false;
+}
+
+/* 'starting': the background was being set up (a race's first frame); 'changing': it was in a change, its
+   page word 'pages_before' then */
+static void wide_background_pages(bool starting, bool changing, uint32_t pages_before)
+{
+	const uint32_t *const written = host_of(current_object)->race_background.next_page_words - 1;
+	struct tilemap_pages *const pages = host_of(current_object)->race_background.page_word_address;
 	struct waiting_page_word *const waiting = &wide_page_words[screen->index & 1u];
-	const int16_t signed_turn = (int16_t)((uint32_t)player_car->view_yaw << 4) >> 4;
+	const int signed_turn = view_turn();
 	const int turn = signed_turn < 0 ? -signed_turn : signed_turn;
 	const int side = console_wide_side();
 
 	if (starting || waiting->object != address_of(current_object))
 		waiting->object = 0u;    /* (a race's that is gone) */
 	if (side != 0 && changing && current_object->state == 2u && page_word(pages) != pages_before
-		&& written >= background_page_words_ADDRESS && written < background_page_words_ADDRESS + 8u * 4u * 4u)
+		&& written >= background_page_words && written < background_page_words + 8u * 4u)
 	{
-		const uint32_t step = (written - background_page_words_ADDRESS) / 4u % 4u;
+		const uint32_t step = (uint32_t)(written - background_page_words) % 4u;
 
-		if (step < 2u)
-			waiting->other_set = other_set;
-		else if (step == 2u || !waiting->other_set)
+		if (step >= 1u)
 		{
 			waiting->object = address_of(current_object);
 			waiting->word = page_word(pages);
-			waiting->turn = (step == 2u ? 0x160 : 0x60) - side;
+			waiting->turn = step == 1u ? WIDE_FIRST_SWAP_BACK : (step == 2u ? 0x160 : 0x60) - side;
+			waiting->most = step == 1u ? turn : -1;
 			set_page_word(pages, pages_before);
 		}
 	}
-	/* (at once where the change is over, or WIDE was turned off meanwhile) */
-	if (waiting->object != 0u && (turn <= waiting->turn || current_object->state != 2u || side == 0))
+	if (waiting->object != 0u)
 	{
-		set_page_word(pages, waiting->word);
-		waiting->object = 0u;
+		bool fade = false, release;
+
+		if (waiting->most < 0)
+			release = turn <= waiting->turn;
+		else
+		{
+			waiting->most = turn > waiting->most ? turn : waiting->most;
+			fade = !leaving_fades_on();
+			release = fade || (turn <= waiting->turn && turn < waiting->most);
+		}
+		/* (at once where the change is over, or WIDE was turned off meanwhile) */
+		if (release || current_object->state != 2u || side == 0)
+		{
+			if (fade)
+				s32_video_fade_tilemap(screen->index, screen->index, BACKGROUND_FADE_FRAMES);
+			set_page_word(pages, waiting->word);
+			waiting->object = 0u;
+		}
 	}
 }
 
-/* A change's columns swapped in the order the view's turn takes them out of sight, on a route's (FULL and
-   REVERSE: glitches at their stages' changes, a player's report). The game picks the set of page words by
-   the fork's branch, as its road turns the view the branch's way: the branch a route gives for its stage's
-   background (fork_background_update) need not be the way the view turns, and the column in sight changed
-   at once. The set the turn needs instead (a turn to the right takes the left column first, the branch 0
-   set), from its second step on: the first is the same in both. Returns whether that is the other set */
-static bool turn_background_pages(uint32_t pages_before)
-{
-	const uint32_t written = current_object->race_background.next_page_words - 4u;
-	const int16_t turn = (int16_t)((uint32_t)player_car->view_yaw << 4) >> 4;
-	uint32_t set;
+/* A route's change of background at a fork (FULL and REVERSE, issue 30): the new background's own pages,
+   whole, from the change's first step. A route takes the change of the game's way to its stage
+   (stage_backgrounds), whose first four pages are another stage's background than the one the race leaves
+   (FULL's 1 to 2 is the game's 0 to 2), and the game puts the new background's palette at that step: the
+   canyon and its sky went in a frame (FULL's stage 1 at frame 6795 of tests/console/full.txt). Where the
+   view turns the other way than the set was drawn for (the fork's other branch), the joining page is in the
+   column it was not drawn for: the view came back over its edges, and its last swap was in sight (San
+   Francisco's skyline gone at 7087). No page in the ROM joins two stages the game never joins: the set's
+   last page word at every step instead, put after the game's own, and the old background faded out under
+   the new one (Sebas: a short fade over the cut), its pages and palette as they were */
+static uint32_t whole_page_word;    /* the route's change going on: its set's last page word, or 0 */
 
-	if (!route_here() || page_word(TILEMAP_PAGES(current_object->race_background.page_word_address)) == pages_before
-		|| written < background_page_words_ADDRESS || written >= background_page_words_ADDRESS + 8u * 4u * 4u
-		|| (written - background_page_words_ADDRESS) / 4u % 4u != 1u)
-		return false;
-	set = background_page_words_ADDRESS + (current_object->race_background.page_half * 2u + (turn < 0 ? 1u : 0u)) * 4u * 4u;
-	set_page_word(TILEMAP_PAGES(current_object->race_background.page_word_address),
-		BACKGROUND_PAGE_WORD_STEPS(set + 4u)[0]);
-	current_object->race_background.next_page_words = set + 8u;
-	return set != written - 4u;
+/* (before the game's step: its first comes with the view's first turn; the race's background is tilemap 0 on
+   the left screen, 1 on the right) */
+static void route_background_fade(bool first_step)
+{
+	if (route_here() && first_step && whole_page_word != 0u && view_turn() != 0)
+		s32_video_fade_tilemap(screen->index, screen->index, BACKGROUND_FADE_FRAMES);
+}
+
+/* (after it: 'starting' the race's first frame) */
+static void route_background_pages(bool starting)
+{
+	if (!route_here())
+		return;
+	if (starting || current_object->state != 2u)
+		whole_page_word = 0u;
+	else if (whole_page_word != 0u && current_object->race_background.change_step != 0u)
+		set_page_word(host_of(current_object)->race_background.page_word_address, whole_page_word);
 }
 
 /* The background at a fork: the stage's own (stage_backgrounds; the game takes the fork's stage and the
    branch, which lead forward to its own choice), and none new for the pre-stage, which has none. There
    REVERSE finishes with AUSTRALIA's goal (finish_stream), whose kangaroos take their colours from
    AUSTRALIA's scene palette (at 4C00, the pre-stage's own at 4A00): put after the pre-stage's
-   (queue_stage_load), as the game puts it at AUSTRALIA (they were not there, a player's screenshot) */
+   (queue_stage_load), as the game puts it at AUSTRALIA (they were not there, a player's screenshot). The
+   change's pages the new background's own, whole (route_background_pages) */
 static void fork_background_update(void)
 {
 	const uint8_t built_stage = screen->built_stage;
@@ -943,67 +998,57 @@ static void fork_background_update(void)
 	original_race_background_update();
 	screen->built_stage = built_stage;
 	player_car->branch = branch;
+	whole_page_word = host_of(current_object)->race_background.next_page_words[3];
 }
 
 /* Whether 'stage''s course changes its background within the stage (a run's road event 4 or 5: the
    background 2A + stage, road_surface_update) */
 static bool background_change_within(int stage)
 {
-	uint32_t course = stage_courses[stage], size;
+	const struct course_entry *entry = stage_courses[stage];
 
 	for (;;)
 	{
-		if (s16_at(course) == -COURSE_JUMP)
+		if (entry->length == -COURSE_JUMP)
 		{
-			course = u32_at(course + 2u);
+			entry = entry->next;
 			continue;
 		}
-		if ((size = record_size(course)) == 0)
+		if (!copied(entry))
 			return false;
-		if (size == 6 && s16_at(course) > 0 && (byte_at(course + 5u) == 4u || byte_at(course + 5u) == 5u))
+		if (entry->length > 0 && (entry->road_event == 4u || entry->road_event == 5u))
 			return true;
-		course += size;
+		entry = entry->next;
 	}
 }
 
 /* 16 colours (at 'colours') into the screen's palette at once, 'blocks' times from 'place' on, as
    upload_palette_list puts each entry */
-static void palette_blocks_now(uint32_t colours, uint32_t place, uint32_t blocks)
+static void palette_blocks_now(const uint16_t *colours, uint32_t place, uint32_t blocks)
 {
-	const uint32_t index = screen->index;
-	uint32_t address = LINKED((index << 19) | (index >> 13) | 0x600000u, place);
-	const uint16_t *source = rom_pointer(colours);
+	uint32_t address = PLACE_AT(DEVICE_PLACE(PALETTE_1 + screen->index, 0u), place);
 
 	for (; blocks != 0u; blocks--)
 		for (int colour = 0; colour < 16; colour += 2, address += 4u)
-			io_write32(address, source[colour] | (uint32_t)source[colour + 1] << 16);
+			video_colours(address, colours[colour] | (uint32_t)colours[colour + 1] << 16);
 }
 
 /* A list of colour blocks (queue_palette_list's) at once */
-static void palette_list_now(uint32_t list)
+static void palette_list_now(const struct palette_block_list *list)
 {
-	const uint32_t entries = list != 0u ? (PALETTE_BLOCK_LIST(list)->length
-		| (uint32_t)PALETTE_BLOCK_LIST(list)->length_high << 16) >> 3 : 0u;
+	const uint32_t entries = list != NULL ? (list->length | (uint32_t)list->length_high << 16) >> 3 : 0u;
 
 	for (uint32_t entry = 0; entry < entries; entry++)
-	{
-		const struct palette_block_entry *block = PALETTE_BLOCK_ENTRY(list + 4u + entry * 8u);
-
-		palette_blocks_now(block->colours, block->place, block->blocks);
-	}
+		palette_blocks_now(list->entries[entry].colours, list->entries[entry].place, list->entries[entry].blocks);
 }
 
 /* A list of palette fades (start_palette_fades') at its end at once: each one's second palette */
-static void palette_fades_ended(uint32_t fade_list)
+static void palette_fades_ended(const struct palette_fade_list *fade_list)
 {
-	const uint32_t fades = fade_list != 0u ? PALETTE_FADE_LIST(fade_list)->length / 0xCu : 0u;
+	const uint32_t fades = fade_list != NULL ? fade_list->length / 0xCu : 0u;
 
 	for (uint32_t fade = 0; fade < fades; fade++)
-	{
-		const struct palette_fade_entry *entry = PALETTE_FADE_ENTRY(fade_list + 4u + fade * 0xCu);
-
-		palette_blocks_now(entry->to, entry->palette_offset, entry->blocks);
-	}
+		palette_blocks_now(fade_list->fades[fade].to, fade_list->fades[fade].palette_offset, fade_list->fades[fade].blocks);
 }
 
 /* The palettes a route's background stands on (FULL's and REVERSE's: the sky black over a hill, the road's
@@ -1017,12 +1062,11 @@ static void palette_fades_ended(uint32_t fade_list)
    at their end (the backgrounds', the road's and those of the backgrounds leaving), until the change to
    'stage' itself, which the game puts as ever ('stage' not the pre-stage, which has no change). Returns the road's palette fades the way leaves
    (screen road_palette_fades: the last change with road colours') */
-static uint32_t forward_palettes(int stage)
+static const struct palette_fade_list *forward_palettes(int stage)
 {
 	uint8_t way[2 * STAGES];
 	int steps = 0, at = stage_backgrounds[stage] >> 1;
-	const uint32_t *start_road = rom_pointer(stage_road_palettes[0]);
-	uint32_t road_fades = start_road[0];
+	const struct palette_fade_list *road_fades = stage_road_palettes[0]->road_fades;
 
 	for (;;)
 	{
@@ -1033,37 +1077,36 @@ static uint32_t forward_palettes(int stage)
 		way[steps++] = stage_backgrounds[at];
 		at = stage_backgrounds[at] >> 1;
 	}
-	palette_list_now(no_background_palettes_ADDRESS);    /* (the pre-stage's start: race_background_update) */
-	palette_list_now(stage_road_palettes[0] + 4u);       /* (and road_surface_start) */
+	palette_list_now(no_background_palettes);            /* (the pre-stage's start: race_background_update) */
+	palette_list_now(stage_road_palettes[0]->palettes);  /* (and road_surface_start) */
 	while (steps-- > 0)
 	{
 		const uint8_t background = way[steps];
-		const uint32_t road = background_road_palettes[background];
+		const struct road_palette_record *const road = background_road_palettes[background];
 
 		palette_list_now(background_palettes[background]);
 		palette_fades_ended(background_leaving_fades[background]);
-		if (road != 0u)
+		if (road != NULL)
 		{
-			road_fades = ROAD_PALETTE_RECORD(road)->road_fades;
-			palette_fades_ended(road + 4u);
+			road_fades = road->road_fades;
+			palette_fades_ended(road->fades);
 		}
 		palette_fades_ended(background_palette_fades[background]);
 	}
 	return road_fades;
 }
 
-/* The background: the route's own at its forks on the palettes the game's way there leaves, its columns
-   swapped the way the view turns, and out of WIDE's sides' sight too */
+/* The background: the route's own at its forks on the palettes the game's way there leaves, its pages the
+   new one's from the change's first step, and out of WIDE's sides' sight too */
 void race_background_update(void)
 {
 	const bool starting = current_object->state == 0u;
 	const bool changing = current_object->state == 2u;
 	const bool first_step = changing && current_object->race_background.change_step == 0u;
 	const uint32_t pages_before = changing
-		? page_word(TILEMAP_PAGES(current_object->race_background.page_word_address)) : 0u;
+		? page_word(host_of(current_object)->race_background.page_word_address) : 0u;
 
-	bool other_set = false;
-
+	route_background_fade(first_step);
 	fork_background_update();
 	/* (the palettes under the game's own, which it queues for the vertical blank: the race's first frame,
 	   and the first step of a fork's change, as it puts the new background's) */
@@ -1071,10 +1114,9 @@ void race_background_update(void)
 		forward_palettes(screen->first_stage);    /* (REVERSE's goal; FULL starts at the pre-stage, as the game) */
 	else if (route_here() && first_step && current_object->race_background.change_step != 0u
 		&& screen->stage_background_change == 0u && screen->route_stage != 0u)
-		screen->road_palette_fades = forward_palettes(screen->route_stage);
-	if (changing && current_object->state == 2u)
-		other_set = turn_background_pages(pages_before);
-	wide_background_pages(starting, changing, other_set, pages_before);
+		host_of(screen)->road_palette_fades = forward_palettes(screen->route_stage);
+	route_background_pages(starting);
+	wide_background_pages(starting, changing, pages_before);
 }
 
 /* The race's checkpoints: the time a fork adds the route's next stage's (the game's is by the stage its
@@ -1082,15 +1124,15 @@ void race_background_update(void)
    reads its forks by the stage). REVERSE's time is the game's turned round (Sebas): the whole race's at the
    start, its first course a goal's, the longest, and nothing at the checkpoints, as the game's own race
    gathers it course by course. CLASSIC's seconds more on the game's own route (console_classic_time) */
-void race_progress_update(uint32_t *p_host_record, uint32_t *p_racer_copy)
+void race_progress_update(void)
 {
-	const uint32_t race = screen->race, race_copy = screen->race_copy;
+	const uint32_t race = address_of(host_of(screen)->race), race_copy = address_of(host_of(screen)->race_copy);
 	uint8_t stage, read_stage, passes;
 
 	if (!route_here())
 	{
 		passes = RACE(race)->state.pass_count;
-		original_race_progress_update(p_host_record, p_racer_copy);
+		original_race_progress_update();
 		console_classic_time(passes);
 		return;
 	}
@@ -1105,7 +1147,7 @@ void race_progress_update(uint32_t *p_host_record, uint32_t *p_racer_copy)
 	read_stage = stage <= LAST_FORK_STAGE ? stage : LAST_FORK_STAGE;
 	passes = RACE(race)->state.pass_count;
 	RACE(race_copy)->state.stage = read_stage;
-	original_race_progress_update(p_host_record, p_racer_copy);
+	original_race_progress_update();
 	RACE(race_copy)->state.stage = stage;
 	if (screen->progress.leader_stage == read_stage)
 		screen->progress.leader_stage = stage;    /* (one player: the leader) */
@@ -1126,12 +1168,15 @@ void race_progress_update(uint32_t *p_host_record, uint32_t *p_racer_copy)
 /* The STAGE label: the stage's own level (the game's counts the forks taken, PRE-STAGE to FINAL STAGE) */
 void stage_indicator_draw(void)
 {
+	const struct sprite_text_record *text;
+
 	if (!route_here())
 	{
 		original_stage_indicator_draw();
 		return;
 	}
-	draw_text(rom_pointer(stage_level_texts[level_of(screen->route_stage)]));
+	text = stage_level_texts[level_of(screen->route_stage)];
+	draw_text(text->x, text->y, text->attribute, text->characters);
 	draw_object(0u);
 }
 
@@ -1158,7 +1203,8 @@ uint32_t course_record_beaten(void)
 	return route_here() ? 1u : original_course_record_beaten();
 }
 
-uint32_t course_records_update(uint32_t record_entry)
+void course_records_update(void)
 {
-	return routes.running == ROUTE_NONE ? original_course_records_update(record_entry) : record_entry;
+	if (routes.running == ROUTE_NONE)
+		original_course_records_update();
 }

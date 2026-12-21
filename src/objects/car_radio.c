@@ -3,7 +3,7 @@
  *    Description: the car radio: the songs, the DJ and his messages, the songs' titles
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -17,8 +17,9 @@
    model), notes the stage (screen route_stage), then car_radio_wait_start. */
 void car_radio_start(void)
 {
-	uint32_t player = 0, race = 0, racers_left = 0;
+	uint32_t player = 0, racers_left = 0;
 	struct object *object = NULL;
+	uint8_t *race = NULL;
 
 	object = current_object;
 	object->car_radio.car_models[0] = 0xFFu;
@@ -29,13 +30,13 @@ void car_radio_start(void)
 	object->car_radio.car_models[5] = 0xFFu;
 	object->car_radio.car_models[6] = 0xFFu;
 	object->car_radio.car_models[7] = 0xFFu;
-	race = screen->host_record + 0x1Fu;
-	racers_left = RACE(race - 0x1Fu)->racer_count;
+	race = &host_of(screen)->host_record->racer_count;
+	racers_left = race[0];
 	current_object->car_radio.cars_to_introduce = racers_left;
 	race++;
 	do
 	{
-		player = RACER_NUMBERS(race)[0];
+		player = race[0];
 		current_object->car_radio.car_models[world->car_numbers[player]] = (uint8_t)(game->race_copies[player].state.car_choice_and_model >> 8u);
 		racers_left--;
 		race++;
@@ -52,7 +53,7 @@ void car_radio_start(void)
    car_radio_read_buttons. */
 void car_radio_wait_start(void)
 {
-	if (OBJECT(player_car->object)->player_car.timer != 0u)
+	if (host_of(player_car)->object->player_car.timer != 0u)
 		return;
 	current_object->handler = FUNCTION_car_radio_read_buttons;
 	car_radio_read_buttons();
@@ -89,13 +90,14 @@ void car_radio_update(void)
 {
 	uint8_t fade_level = 0, route_stage = 0, sound = 0;
 	uint16_t buttons = 0;
-	uint32_t song = 0, song_number = 0, title = 0;
+	uint32_t song = 0, song_number = 0;
 	struct object *object = NULL;
+	const struct song_title_record *title = NULL;
 	uint8_t previous_song = 0, timer = 0, timer_2 = 0, timer_3 = 0;
 
-	object = pointer_to(current_object->car_radio.title);
+	object = host_of(current_object)->car_radio.title;
 	if (object != NULL && (object->flags & 1u) == 0u)
-		current_object->car_radio.title = 0u;
+		host_of(current_object)->car_radio.title = NULL;
 	if (screen->nearing_fork != 0u)
 	{
 		route_stage = screen->route_stage;
@@ -166,7 +168,7 @@ void car_radio_update(void)
 			request_sound((uint8_t)song_number);
 			return;
 		case 2:
-			title = radio_station_title_ADDRESS;
+			title = radio_station_title;
 			car_radio_show_title(title);
 			current_object->car_radio.queued_message = 0x29u;
 			if (screen->nearing_fork != 0u)
@@ -321,12 +323,12 @@ void car_radio_talk(void)
 	{
 		current_object->state = 0u;
 		current_object->car_radio.talk_step = 4u;
-		screen->dj_mouth_shapes = 0u;
+		host_of(screen)->dj_mouth_shapes = NULL;
 		sound = 0x1Fu;
 		request_sound(sound);
 		return;
 	}
-	if (screen->dj_mouth_shapes != 0u)
+	if (host_of(screen)->dj_mouth_shapes != NULL)
 	{
 		current_object->car_radio.queued_message = 0u;
 		return;
@@ -371,47 +373,47 @@ void car_radio_talk(void)
 		queued_message = current_object->car_radio.queued_message;
 		if (queued_message != 0u)
 		{
-			current_object->car_radio.remark_list = 0u;
+			host_of(current_object)->car_radio.remark_list = NULL;
 			start_dj_message(queued_message);
 			return;
 		}
 		if (current_object->state != 3u)
 			return;
-		remark_list = rom_pointer(current_object->car_radio.remark_list);
+		remark_list = host_of(current_object)->car_radio.remark_list;
 		if (remark_list == NULL)
 		{
 			remark_choice = random_number();
 			remark_choice &= 0x3FFu;
 			if ((int32_t)remark_choice >= 0xE)
 				return;
-			remark_list = rom_pointer(dj_remark_lists[remark_choice]);
+			remark_list = dj_remark_lists[remark_choice];
 		}
 		remark_routine = remark_list[0];
 		remark_list++;
 		if (remark_list[0] == 0u)
-			remark_list = rom_pointer(0u);
-		current_object->car_radio.remark_list = address_of(remark_list);
+			remark_list = NULL;
+		host_of(current_object)->car_radio.remark_list = remark_list;
 		switch (remark_routine)
 		{
-		case 0x01929Eu:
+		case FUNCTION_car_radio_dj_leader:
 			car_radio_dj_leader();
 			return;
-		case 0x0192B1u:
+		case FUNCTION_car_radio_dj_own_car:
 			car_radio_dj_own_car();
 			return;
-		case 0x0192BCu:
+		case FUNCTION_car_radio_dj_remark_2a:
 			car_radio_dj_remark_2a();
 			return;
-		case 0x0192C3u:
+		case FUNCTION_car_radio_dj_remark_2b:
 			car_radio_dj_remark_2b();
 			return;
-		case 0x0192CAu:
+		case FUNCTION_car_radio_dj_remark_2d:
 			car_radio_dj_remark_2d();
 			return;
-		case 0x0192D1u:
+		case FUNCTION_car_radio_dj_remark_2f:
 			car_radio_dj_remark_2f();
 			return;
-		case 0x0192D8u:
+		case FUNCTION_car_radio_dj_remark_2c:
 			car_radio_dj_remark_2c();
 			return;
 		}
@@ -426,7 +428,7 @@ void car_radio_dj_leader(void)
 {
 	uint8_t message = 0;
 
-	message = (uint8_t)(world->car_numbers[RACE(screen->host_record)->race_order] + 0x11u);
+	message = (uint8_t)(world->car_numbers[host_of(screen)->host_record->race_order[0]] + 0x11u);
 	start_dj_message(message);
 }
 
@@ -490,38 +492,38 @@ void car_radio_dj_remark_2c(void)
 uint8_t car_radio_song(uint32_t song_number)
 {
 	uint8_t song_sound = 0;
-	uint32_t song_entry = 0;
+	const struct radio_song *song_entry = NULL;
+	const struct song_title_record *title = NULL;
 
-	song_entry = radio_songs[song_number];
-	song_sound = (uint8_t)byte_swap32(song_entry);
-	song_entry &= 0xFFFFFFu;
-	car_radio_show_title(song_entry);
+	song_entry = &radio_songs[song_number];
+	song_sound = song_entry->sound;
+	title = song_entry->title;
+	car_radio_show_title(title);
 	return song_sound;
 }
 
 /* Starts a song title (start_song_title) for the record it is given, sends the one shown (title) away
    and keeps the new one in title. */
-void car_radio_show_title(uint32_t title)
+void car_radio_show_title(const struct song_title_record *title)
 {
-	uint32_t title_object = 0;
-	struct object *object = NULL;
+	struct object *object = NULL, *title_object = NULL;
 
-	object = pointer_to(current_object->car_radio.title);
+	object = host_of(current_object)->car_radio.title;
 	if (object != NULL)
 		object->song_title.time_left = 0;
-	title_object = address_of(start_song_title(title));
-	current_object->car_radio.title = title_object;
+	title_object = start_song_title(title);
+	host_of(current_object)->car_radio.title = title_object;
 }
 
 /* Starts an object that shows the song title of record R10 (x, then the text) on the screen and scrolls
    it on the LCD; returns the object. */
-struct object *start_song_title(uint32_t song_title)
+struct object *start_song_title(const struct song_title_record *song_title)
 {
 	struct object *object = NULL;
 
 	object = start_object();
 	object->handler = FUNCTION_song_title_show;
-	object->song_title.text = song_title;
+	host_of(object)->song_title.record = song_title;
 	object->song_title.time_left = 0x3C;
 	return object;
 }
@@ -535,19 +537,20 @@ struct object *start_song_title(uint32_t song_title)
 void song_title_show(void)
 {
 	uint32_t negative = 0;
-	uint16_t colour = 0, next_speed = 0, speed = 0;
-	uint32_t colour_step = 0, position = 0, text = 0;
+	uint16_t colour = 0, next_speed = 0, position = 0, speed = 0, y = 0;
+	uint32_t colour_step = 0;
 	const struct song_title_record *record = NULL;
+	const uint8_t *text = NULL, *title_text = NULL;
 	uint16_t time_left = 0, new_time_left = 0;
 
 	switch (current_object->state)
 	{
 	case 0:
-		record = rom_pointer(current_object->song_title.text);
+		record = host_of(current_object)->song_title.record;
 		current_object->x = record->x;
-		record = record + 1;
-		current_object->song_title.text = address_of(record);
-		screen->lcd_scroll_request = address_of(record);
+		title_text = record->text;
+		host_of(current_object)->song_title.text = title_text;
+		host_of(screen)->lcd_scroll_request = title_text;
 		current_object->song_title.slide = 0xD2;
 		current_object->song_title.y = 0xC8u;
 		current_object->song_title.speed = 0x14u;
@@ -555,13 +558,13 @@ void song_title_show(void)
 	case 1:
 		if ((uint16_t)current_object->song_title.time_left != 0u)
 		{
-			position = ((uint16_t)current_object->song_title.slide | ((uint32_t)current_object->song_title.y << 16u));
+			y = current_object->song_title.y;
 			speed = current_object->song_title.speed;
-			position = (position & ~0xFFFFu) | (uint16_t)(position - speed);
+			position = (uint16_t)(current_object->song_title.slide - speed);
 			current_object->song_title.speed = speed - 1u;
-			current_object->song_title.slide = (uint16_t)position;
-			current_object->song_title.y = (uint16_t)(position >> 16u);
-			if ((uint16_t)position != 0u)
+			current_object->song_title.slide = position;
+			current_object->song_title.y = y;
+			if (position != 0u)
 				break;
 		}
 		current_object->state++;
@@ -572,16 +575,17 @@ void song_title_show(void)
 		current_object->song_title.time_left = new_time_left;
 		if ((int16_t)time_left > 1)
 		{
-			position = ((uint16_t)current_object->song_title.slide | ((uint32_t)current_object->song_title.y << 16u));
+			position = (uint16_t)current_object->song_title.slide;
+			y = current_object->song_title.y;
 			break;
 		}
 		if (negative)
 		{
 			current_object->state += 2u;
-			position = ((uint16_t)current_object->song_title.slide | ((uint32_t)current_object->song_title.y << 16u));
-			position = (position & ~0xFFFFu) | (uint16_t)(position - 0x28u);
-			current_object->song_title.slide = (uint16_t)position;
-			current_object->song_title.y = (uint16_t)(position >> 16u);
+			y = current_object->song_title.y;
+			position = (uint16_t)(current_object->song_title.slide - 0x28u);
+			current_object->song_title.slide = position;
+			current_object->song_title.y = y;
 			if ((int16_t)position <= -0xD2)
 			{
 				current_object->flags = 0u;
@@ -591,12 +595,12 @@ void song_title_show(void)
 		}
 		current_object->state++;
 	case 3:
-		position = ((uint16_t)current_object->song_title.slide | ((uint32_t)current_object->song_title.y << 16u));
+		y = current_object->song_title.y;
 		next_speed = (uint16_t)(current_object->song_title.speed + 1u);
-		position = (position & ~0xFFFFu) | (uint16_t)(position - next_speed);
+		position = (uint16_t)(current_object->song_title.slide - next_speed);
 		current_object->song_title.speed = next_speed;
-		current_object->song_title.slide = (uint16_t)position;
-		current_object->song_title.y = (uint16_t)(position >> 16u);
+		current_object->song_title.slide = position;
+		current_object->song_title.y = y;
 		if ((int16_t)position <= -0xD2)
 		{
 			current_object->flags = 0u;
@@ -604,10 +608,10 @@ void song_title_show(void)
 		}
 		break;
 	case 4:
-		position = ((uint16_t)current_object->song_title.slide | ((uint32_t)current_object->song_title.y << 16u));
-		position = (position & ~0xFFFFu) | (uint16_t)(position - 0x28u);
-		current_object->song_title.slide = (uint16_t)position;
-		current_object->song_title.y = (uint16_t)(position >> 16u);
+		y = current_object->song_title.y;
+		position = (uint16_t)(current_object->song_title.slide - 0x28u);
+		current_object->song_title.slide = position;
+		current_object->song_title.y = y;
 		if ((int16_t)position <= -0xD2)
 		{
 			current_object->flags = 0u;
@@ -615,20 +619,20 @@ void song_title_show(void)
 		}
 		break;
 	}
-	position = (position & ~0xFFFFu) | (uint16_t)(position + current_object->x);
+	position += current_object->x;
 	colour_step = current_object->song_title.colour_step;
 	colour_step = (uint8_t)(colour_step + 1u);
 	current_object->song_title.colour_step = colour_step;
 	colour_step = colour_step >> 1;
 	colour = song_title_colours[colour_step & 7u];
-	text = current_object->song_title.text;
-	draw_text_at(position, colour, text);
+	text = host_of(current_object)->song_title.text;
+	draw_text_at(position, y, colour, text);
 }
 
 /* Starts DJ message R0 (start_dj_message) unless one is being said (screen dj_mouth_shapes). */
 void start_dj_message_if_quiet(uint8_t dj_message)
 {
-	if (screen->dj_mouth_shapes != 0u)
+	if (host_of(screen)->dj_mouth_shapes != NULL)
 		return;
 	start_dj_message(dj_message);
 }
@@ -638,10 +642,10 @@ void start_dj_message_if_quiet(uint8_t dj_message)
 void start_dj_message(uint8_t message)
 {
 	uint8_t sound = 0;
-	uint32_t message_entry = 0;
+	const struct dj_message *message_entry = NULL;
 
-	message_entry = dj_messages[message];
-	sound = (uint8_t)byte_swap32(message_entry);
-	screen->dj_mouth_shapes = message_entry & 0xFFFFFFu;
+	message_entry = &dj_messages[message];
+	sound = message_entry->sound;
+	host_of(screen)->dj_mouth_shapes = message_entry->mouth_shapes;
 	request_sound(sound);
 }

@@ -1,9 +1,9 @@
 /**
  *    Name:        console_internal.h
  *    Description: what the console build's files share among themselves
- *    Version:     0.1.1
+ *    Version:     0.1.2
  *    Created:     29-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    05-12-2026
  *    Author:      Sebastian Toyos
  */
 #ifndef ORUNNERS_CONSOLE_INTERNAL_H
@@ -13,17 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The MultiPCM's samples by what they are (console/pcm_categories.c, made by tools/pcm_categories.py from
-   pcm_samples.txt), for SOUND's MUSIC, EFFECTS and VOICE (issue 57) */
+/* The samples by what they are, for SOUND's MUSIC, EFFECTS and VOICE (issue 57, sound_mix.c); 3, none of them */
 enum { PCM_MUSIC, PCM_EFFECTS, PCM_VOICE };
-typedef struct
-{
-	uint32_t offset;     /* in the pcm region */
-	uint32_t length;
-	uint8_t category;    /* PCM_* */
-} console_pcm_sample;
-extern const console_pcm_sample console_pcm_samples[];
-extern const size_t console_pcm_sample_count;
 
 #define LEFT_SEAT                   0u    /* screen index: the left seat's screen (screen 1); the right one's is 1 */
 
@@ -71,6 +62,14 @@ extern console_state console;
    game->X = value: world is what the game's C reads, and the work RAM's copy (game) is what a frame's end
    projects for the state's hash and, after the port's frame code, takes back into world */
 
+/* The screen's sprite list's last entry and its limit (the game's pointers into the video layer's sprite RAM,
+   host_of(screen)) as the sprite RAM's addresses the console's drawing walks with SPRITE_WORDS */
+#define SPRITE_LIST_LAST(of)  address_of(host_of(of)->sprite_list_last)
+#define SPRITE_LIST_LIMIT(of) address_of(host_of(of)->sprite_list_limit)
+
+/* The depth layer the game's texts are linked into, drawn after nearly all the others (draw_text_sprites: 19E) */
+#define TEXT_DEPTH_LAYER 414
+
 /* A race record's car model and car choice, which the program keeps in one halfword (race state
    car_choice_and_model: the choice its low byte, the model its high one) */
 #define RACE_MODEL(race) ((uint8_t)((race)->state.car_choice_and_model >> 8u))
@@ -107,8 +106,10 @@ void console_ghost_start(void);
 void console_ghost_frame(void);
 
 /* The SEGA presentation (presentation.c) on the left seat's frame at power-on, with the actions pressed:
-   true while it lasts (the game mode's code waits), false once it is over */
+   true while it lasts (the game mode's code waits), false once it is over; the ChevimanPorts splash after it,
+   which the port draws (splash.c): its brightness, 0-256, while it is up, else -1 */
 bool console_presentation_frame(uint32_t pressed);
+int presentation_splash_brightness(void);
 
 
 /* & KNUCKLES' routes (routes.c): REVERSE started (from 'goal', the stage; 0: picked on the route map after
@@ -148,9 +149,9 @@ bool console_route_select_running(void);
 int console_route_select_frame(uint32_t pressed);
 int console_route_select_goal(void);
 
-/* A tilemap's page select at 'address' (a route map's registers' pages): its four pages, two halfwords, as
+/* A tilemap's page select at 'pages_address' (a route map's registers' pages): its four pages, two halfwords, as
    route_map_update writes them (console.c) */
-void console_page_select(uint32_t address, uint32_t pages);
+void console_page_select(uint16_t *pages_address, uint32_t pages);
 
 /* DIFFICULTY and TIME, as OPTIONS leaves them, into the race records (console.c); and with them the rest of
    machine 1's settings, as network_check_result puts them in its first record for every machine's races */
@@ -174,10 +175,21 @@ bool console_network_searching(void);
 bool console_network_hosting(void);
 bool console_network_linked(void);      /* (the link set up for the room's races) */
 
-/* JOIN's list of rooms: how many, and a line for each (its host's name, its devices); full ones unjoinable */
+/* JOIN's list of rooms: how many, and a line for each (its host's name, its devices, CODE where it asks for one);
+   full ones unjoinable */
 int console_network_room_count(void);
 void console_network_room(int room, char *text, size_t size);
 bool console_network_room_full(int room);
+
+/* The rooms' codes (issue 33: NETWORK's ROOM CODE, for a network shared with strangers): whether a room found asks
+   for one; the room chosen while its code is written, and joined with it; the letters a code is of; the code of the
+   room hosted or joined (false: none) */
+#define CONSOLE_ROOM_CODE_LENGTH 4
+bool console_network_room_coded(int room);
+void console_network_choose_room(int room);
+void console_network_join_chosen(const char *code);
+const char *console_network_code_letters(void);
+bool console_network_code(char code[CONSOLE_ROOM_CODE_LENGTH + 1]);
 
 /* The room's devices, a line for each (its number, its player's name, 2P) */
 int console_network_member_count(void);
@@ -196,6 +208,9 @@ void console_network_problem_seen(void);
 
 /* The menus on the left seat's frame, before its game mode's code ('mode'): what it asks for (MENU_*) */
 int console_menu_frame(uint32_t mode);
+
+/* True while a menu is open over the title (PRESS START is not shown) */
+bool console_menu_open(void);
 
 /* The objects of the screen running: the first live one at or after 'from' whose handler is 'handler' (0:
    none); from 0 the first */

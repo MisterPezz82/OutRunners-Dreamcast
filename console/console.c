@@ -2,9 +2,9 @@
  *    Name:        console.c
  *    Description: the console build's own versions of the game functions console/replaced.txt lists, and
  *                 what it tells the port
- *    Version:     0.1.5
+ *    Version:     0.1.6
  *    Created:     29-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    05-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -90,6 +90,22 @@ void ignition_key_prompt_update(void)
 	current_object->flags_high = 0u;
 }
 
+/* The little car that crosses the prompt (a quarter of a car's size, in front of the title's cars), with
+   PRESS START: none while a menu is open, ended at once as the prompt starts one every 30 frames; once the
+   menus close the next comes in from the right (issue 73). (Not drawn but driving on, it would come back with
+   its last frame's place in the ring of draw mode A's sprite places, which other cars have taken meanwhile:
+   its halfway copy from there) */
+void coin_prompt_car_drive(void)
+{
+	if (console_menu_open())
+	{
+		current_object->flags = 0u;
+		current_object->flags_high = 0u;
+		return;
+	}
+	original_coin_prompt_car_drive();
+}
+
 /* ---- the machine ---- */
 
 /* The settings OPTIONS changes, into the first race record's master fields as network_check_result puts
@@ -136,12 +152,12 @@ void network_check_stand_alone(void)
 	RACE(RACE_2)->player = 1u;
 	SCREEN(SCREEN_1)->player = 0u;
 	SCREEN(SCREEN_2)->player = 1u;
-	SCREEN(SCREEN_1)->race_copy = race_copy_offsets[0] + GAME_VARIABLES;
-	SCREEN(SCREEN_2)->race_copy = race_copy_offsets[1] + GAME_VARIABLES;
-	SCREEN(SCREEN_1)->race = RACE_1;
-	SCREEN(SCREEN_2)->race = RACE_2;
+	host_of(SCREEN(SCREEN_1))->race_copy = &game->race_copies[0];
+	host_of(SCREEN(SCREEN_2))->race_copy = &game->race_copies[1];
+	host_of(SCREEN(SCREEN_1))->race = &game->races[0];
+	host_of(SCREEN(SCREEN_2))->race = &game->races[1];
 	console_master_settings();
-	move_halfwords(race + 0x30u, BOOKKEEPING_COURSE_RECORDS_ADDRESS, 0x1Eu);
+	race_state_from_halfwords(&RACE(race)->state, &shared->bookkeeping[bookkeeping_course_records]);
 	clear_text_layer();
 }
 
@@ -151,7 +167,7 @@ void network_check_stand_alone(void)
    half their colour, half the colour under them), on both screens' lists */
 static void sprites_see_through(uint32_t first)
 {
-	for (uint32_t sprite = first; sprite <= screen->sprite_list_last; sprite += 0x10u)
+	for (uint32_t sprite = first; sprite <= SPRITE_LIST_LAST(screen); sprite += 0x10u)
 		if ((SPRITE_WORDS(sprite)[0] >> 14) == 0u)    /* (a sprite, not the group's jump) */
 		{
 			SPRITE_WORDS(sprite)[7] |= S32_SPRITE_GHOST;
@@ -166,7 +182,7 @@ static void sprites_see_through(uint32_t first)
    what the frames on and off add up to */
 void backdrop_translucent_update(void)
 {
-	const uint32_t first = screen->sprite_list_last + 0x10u;
+	const uint32_t first = SPRITE_LIST_LAST(screen) + 0x10u;
 
 	current_object->backdrop_translucent.frame_count |= 1u;
 	original_backdrop_translucent_update();
@@ -179,7 +195,7 @@ void backdrop_translucent_update(void)
    their animation at its own pace), and every frame's sprites are see-through, as the spray's */
 void aurora_update(void)
 {
-	const uint32_t first = screen->sprite_list_last + 0x10u;
+	const uint32_t first = SPRITE_LIST_LAST(screen) + 0x10u;
 
 	original_aurora_update();
 	if ((current_object->aurora.countdown & 1u) == 0u)
@@ -193,7 +209,7 @@ void aurora_update(void)
    spray's. The others, and the frame it ends at, as the game's */
 void route_map_landmark_update(void)
 {
-	const uint32_t first = screen->sprite_list_last + 0x10u;
+	const uint32_t first = SPRITE_LIST_LAST(screen) + 0x10u;
 	const bool half_rate = current_object->state == 1u && current_object->route_map_landmark.index_then_half_rate != 0u;
 
 	original_route_map_landmark_update();
@@ -243,7 +259,7 @@ uint32_t backdrop_off_screen(void)
 static bool radio_song(uint8_t sound)
 {
 	for (int song = 0; song < RADIO_SONGS; song++)
-		if ((uint8_t)(radio_songs[song] >> 24) == sound)
+		if (radio_songs[song].sound == sound)
 			return true;
 	return false;
 }
@@ -275,15 +291,15 @@ void send_sound_requests(void)
 
 /* The game's own start (check_game_start) on the screen running, as if its START had just been pressed:
    with free play it starts a game there (game mode 6), or joins the race being entered from game mode 7 */
-static uint32_t press_start(uint32_t mode, uint32_t seat_credits)
+static uint32_t press_start(uint32_t mode)
 {
 	screen->buttons_pressed |= START_BUTTON;
-	return original_check_game_start(mode, seat_credits);
+	return original_check_game_start(mode);
 }
 
 /* A game the menus start ('start', MENU_START_ONE to MENU_CLASSIC), or a RESTART of it: its own set-up,
    then the left seat's START (REVERSE: from 'goal', 0 for the one the route map picks) */
-static uint32_t start_game(int start, int goal, uint32_t mode, uint32_t seat_credits)
+static uint32_t start_game(int start, int goal, uint32_t mode)
 {
 	restart.started = start;
 	switch (start)
@@ -309,7 +325,7 @@ static uint32_t start_game(int start, int goal, uint32_t mode, uint32_t seat_cre
 		default:
 			break;
 	}
-	return press_start(mode, seat_credits);
+	return press_start(mode);
 }
 
 /* The steps of game mode 6 (and of the demo's race, game mode 4) from the race's set-up to its fade out
@@ -338,7 +354,7 @@ static bool side_map_due(uint32_t mode)
    CLASSIC one with its own START, which shows its screen (its START is let alone otherwise), and shows the
    route map beside a race of the left one where the port has room for it; the left one's START opens the
    title's menu, whose ARCADE and 2 PLAYERS start the game as the arcade's START does (menu.c) */
-uint32_t check_game_start(uint32_t mode, uint32_t seat_credits)
+uint32_t check_game_start(uint32_t mode)
 {
 	int menu;
 
@@ -346,11 +362,16 @@ uint32_t check_game_start(uint32_t mode, uint32_t seat_credits)
 	{
 		/* (the pause's QUIT GAME: a game being played ends, back to the title, with the sound and the wheel
 		   motor off as the ranking's first step leaves them before the title: game mode 1 does not do it, and
-		   the engine kept its revs and the race's song its sequence, issue 39) */
+		   the engine kept its revs and the race's song its sequence, issue 39), and the race over as the game's
+		   end leaves it (game_mode_play step 17): with race_started kept, the next game's race time and time
+		   left ran from its car select, its first lap some 10 seconds on at the start (issue 63) */
 		console.quit_seats &= (uint8_t)~(1u << screen->index);
 		if (mode == GAME_MODE_PLAY)
 		{
 			world->wheel_motor[screen->index] = game->wheel_motor[screen->index] = 0u;
+			screen->race_started = 0u;
+			screen->in_game = 0u;
+			screen->is_host = 0u;
 			reset_screen_sound();
 			AS32(screen->game_mode) = GAME_MODE_RESTART;
 			return GAME_MODE_RESTART;
@@ -371,11 +392,11 @@ uint32_t check_game_start(uint32_t mode, uint32_t seat_credits)
 		if (console.join_right && mode == GAME_MODE_ENTRY_INVITATION)
 		{
 			console.join_right = false;
-			return press_start(mode, seat_credits);
+			return press_start(mode);
 		}
 		if (console.classic && mode == GAME_MODE_ENTRY_INVITATION)
 		{
-			mode = original_check_game_start(mode, seat_credits);
+			mode = original_check_game_start(mode);
 			if (mode == GAME_MODE_PLAY)
 				console.two_players = true;    /* (a challenger) */
 		}
@@ -392,7 +413,7 @@ uint32_t check_game_start(uint32_t mode, uint32_t seat_credits)
 		   end's); over with the game */
 		if (mode == GAME_MODE_PLAY)
 		{
-			RACE(screen->race)->state.time_left = TIME_ATTACK_TIME_LEFT;
+			host_of(screen)->race->state.time_left = TIME_ATTACK_TIME_LEFT;
 			console_ghost_frame();
 		}
 		else
@@ -419,14 +440,14 @@ uint32_t check_game_start(uint32_t mode, uint32_t seat_credits)
 		}
 		console_menu_frame(GAME_MODE_PLAY);    /* (its pages closed) */
 		restart.started = MENU_NOTHING;    /* (no RESTART) */
-		return press_start(mode, seat_credits);
+		return press_start(mode);
 	}
 	if (restart.pending && mode >= GAME_MODE_TITLE && mode <= GAME_MODE_RANKING)
 	{
 		/* the pause's RESTART, back at the title: the same game again */
 		restart.pending = false;
 		console_menu_frame(GAME_MODE_PLAY);    /* (its pages closed) */
-		return start_game(restart.started, restart.goal, mode, seat_credits);
+		return start_game(restart.started, restart.goal, mode);
 	}
 	switch (menu = console_menu_frame(mode))
 	{
@@ -436,7 +457,7 @@ uint32_t check_game_start(uint32_t mode, uint32_t seat_credits)
 		case MENU_FULL:
 		case MENU_CLASSIC:
 		case MENU_REVERSE:
-			return start_game(menu, 0, mode, seat_credits);
+			return start_game(menu, 0, mode);
 		case MENU_TITLE:
 			AS32(screen->game_mode) = GAME_MODE_RESTART;
 			return GAME_MODE_RESTART;
@@ -453,7 +474,7 @@ uint32_t check_game_start(uint32_t mode, uint32_t seat_credits)
    with each checkpoint's that the game adds (the first past it, before the goal) */
 void console_classic_time(uint8_t passes)
 {
-	const uint32_t race = screen->race;
+	const uint32_t race = address_of(host_of(screen)->race);
 	const uint16_t start_time = (uint16_t)((game->race_copies[0].master_time_difficulty[0] + 0x28u) * 0x1Eu);
 
 	if (!console.classic || screen->is_host == 0u)
@@ -463,10 +484,12 @@ void console_classic_time(uint8_t passes)
 		RACE(race)->state.time_left += CLASSIC_EXTRA * 0x1Eu;
 		for (uint32_t seat = SCREEN_1; seat <= SCREEN_2; seat += SCREEN_2 - SCREEN_1)
 		{
-			if (SCREEN(seat)->in_game == 0u || SCREEN(seat)->host_record == 0u)
+			struct race *const host_record = host_of(SCREEN(seat))->host_record;
+
+			if (SCREEN(seat)->in_game == 0u || host_record == NULL)
 				continue;
-			if (RACE(SCREEN(seat)->host_record)->state.time_left == start_time)
-				RACE(SCREEN(seat)->host_record)->state.time_left += CLASSIC_EXTRA * 0x1Eu;    /* (the copy it reads) */
+			if (host_record->state.time_left == start_time)
+				host_record->state.time_left += CLASSIC_EXTRA * 0x1Eu;    /* (the copy it reads) */
 			if (CAR(seat + SCREEN_CAR)->time_left == start_time)
 				CAR(seat + SCREEN_CAR)->time_left += CLASSIC_EXTRA * 0x1Eu;
 		}
@@ -572,6 +595,23 @@ int console_wide_side(void)
 	}
 }
 
+int console_wide_shown_width(int wide)
+{
+	switch (wide)
+	{
+		case WIDE_16_10: return 358;    /* (16:10 at 224 rows, 358.4: the video's 384 less 13 at each side) */
+		case WIDE_16_9: return 398;     /* (16:9 at 224 rows: the video's 416 less 9 at each side) */
+		case WIDE_20_9: return 320 + 2 * S32_VIDEO_WIDE_SIDE_20_9;    /* (496, whole: 20:9 is 498) */
+		case WIDE_21_9: return 320 + 2 * S32_VIDEO_WIDE_SIDE_21_9;    /* (536, whole: 3440 x 1440 is 535, 2560 x 1080 531) */
+		default: return 320;
+	}
+}
+
+int console_wide_shown_side(void)
+{
+	return console_wide_side() == 0 ? 0 : (console_wide_shown_width(console_wide_in_effect()) - 320) / 2;
+}
+
 void console_set_sides(void)
 {
 	const int side = console_wide_side();
@@ -636,9 +676,10 @@ void console_radio_buttons(int player, bool *music, bool *previous, bool *next)
 
 	if (*music && !held[player][2])
 	{
-		/* (MUSIC newly pressed: on a song but the last, >> while it is held; on the station back to the first
-		   song, which any of its buttons goes back to, from the car's) */
-		const uint32_t radio = on_race ? seat_radio(seat) : 0u;
+		/* (MUSIC newly pressed, with ALL SONGS: on a song but the last, >> while it is held; on the station back to
+		   the first song, which any of its buttons goes back to, from the car's. With ARCADE, the cabinet's: the
+		   game's own, the station and back to the car's song, as it was: issue 61) */
+		const uint32_t radio = on_race && console_window_settings.all_songs ? seat_radio(seat) : 0u;
 
 		music_steps[player] = false;
 		if (radio && OBJECT(radio)->state <= RADIO_ON_SONGS)
@@ -674,6 +715,13 @@ bool console_manual_gears(int player)
 
 	return SCREEN(seat)->game_mode == GAME_MODE_PLAY && racing(seat) && !console_route_select_running()
 		&& CAR(seat + SCREEN_CAR)->transmission == TRANSMISSION_MANUAL;
+}
+
+bool console_tyres_sliding(int player)
+{
+	const uint32_t seat = player == 0 ? SCREEN_1 : SCREEN_2;
+
+	return SCREEN(seat)->game_mode == GAME_MODE_PLAY && racing(seat) && CAR(seat + SCREEN_CAR)->skidding != 0u;
 }
 
 void console_quit_game(void)
@@ -733,7 +781,7 @@ void car_select_run(void)
 		const uint32_t model = restart.models[screen->index];
 
 		player_car->model = (uint8_t)model;
-		VIDEO_REGISTER_WORDS(current_object->car_select.scroll_x_address)[0] = (uint16_t)(0u - (model << 7));
+		host_of(current_object)->car_select.scroll_x_address[0] = (uint16_t)(0u - (model << 7));
 		current_object->car_select.angle = model << 9;
 	}
 	if (current_object->car_select.transmission_chosen != 0u)
@@ -750,10 +798,10 @@ bool console_side_map_shown(void)
 	return console_side_map_running();
 }
 
-void console_page_select(uint32_t address, uint32_t pages)
+void console_page_select(uint16_t *pages_address, uint32_t pages)
 {
-	PAGE_SELECT(address)[0] = (uint16_t)pages;
-	PAGE_SELECT(address)[1] = (uint16_t)(pages >> 16u);
+	pages_address[0] = (uint16_t)pages;
+	pages_address[1] = (uint16_t)(pages >> 16u);
 }
 
 bool console_right_seat_joins(void)

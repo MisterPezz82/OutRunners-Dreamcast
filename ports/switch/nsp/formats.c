@@ -356,13 +356,13 @@ static void content_record(uint8_t *record, const uint8_t hash[32], uint64_t siz
 	record[0x37] = 0;
 }
 
-int cnmt_build(uint64_t title_id, const uint8_t program_hash[32], uint64_t program_size,
+int cnmt_build(uint64_t title_id, uint32_t version, const uint8_t program_hash[32], uint64_t program_size,
 	const uint8_t control_hash[32], uint64_t control_size, buffer *out)
 {
 	if (!allocate(out, 0xC0))
 		return 0;
 	put64(out->data + 0x00, title_id);
-	put32(out->data + 0x08, 0);           /* version */
+	put32(out->data + 0x08, version);
 	out->data[0x0C] = 0x80;               /* an application */
 	put16(out->data + 0x0E, 0x10);        /* its extended header's size */
 	put16(out->data + 0x10, 2);           /* contents: the program and its control data */

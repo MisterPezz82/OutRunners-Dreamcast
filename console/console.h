@@ -1,9 +1,9 @@
 /**
  *    Name:        console.h
  *    Description: what the console build tells the port
- *    Version:     0.1.7
+ *    Version:     0.1.8
  *    Created:     29-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  */
 #ifndef ORUNNERS_CONSOLE_H
@@ -16,6 +16,18 @@
 /* Sets the console's part of the game up, before the program starts: the code of its own objects, which the
    program reaches through call_code (call_code_elsewhere) */
 void console_attach(void);
+
+/* The ChevimanPorts splash after the SEGA presentation (splash.c): the port hands the picture over before the game
+   starts, chevimanports.bmp beside the executable, as 0x00RRGGBB (or ARGB: its alpha is not read) its top row first,
+   'pitch' pixels a row; console_load_splash reads it from 'folder' itself (with its separator). False when it is
+   not there or will not do (the splash is then black for its frames) */
+bool console_set_splash(const uint32_t *pixels, int width, int height, int pitch);
+bool console_load_splash(const char *folder);
+
+/* True while the splash is up: the port draws it over the left screen's frame (console_draw_splash: 'frame'
+   S32_VIDEO_MAX_WIDTH pixels a row, 'width' of them its own) in place of what the board drew, which is black then */
+bool console_splash_shown(void);
+void console_draw_splash(uint32_t *frame, int width);
 
 /* True while the right seat's screen is shown beside the left one's (2 PLAYERS); the port shows the left
    screen alone otherwise */
@@ -61,12 +73,17 @@ void console_restart_game(void);
    choice): the touch controls' gear buttons are shown then alone */
 bool console_manual_gears(int player);
 
-/* The radio's MUSIC, << and >> of player 'player''s seat, held this frame, before they go to the board. MUSIC goes
-   round it all (Sebas's: one button for the songs, as the space bar is): on a song it is >>, on the last one the
-   game's own (the station, the DJ), and on the station the game's own too, back to the first song. Jingle Bell,
-   the radio's hidden song, which the game plays for both << and >> pressed together (a game controller's pad
-   cannot), is reached with >> past Last Wave and with << before Magical Sound Shower (the other one pressed with
-   it) */
+/* True while player 'player''s seat (0 the left) races with its car's tyres sliding past their grip (car skidding,
+   which player_car_drive sets with the tyres' noise and smoke): STEERING's TYRE SLIP then (issue 48) */
+bool console_tyres_sliding(int player);
+
+/* The radio's MUSIC, << and >> of player 'player''s seat, held this frame, before they go to the board. MUSIC is
+   the cabinet's, from the car's song to the station and back to it (SOUND's MUSIC BUTTON: ARCADE, issue 61), or
+   goes round it all (ALL SONGS, Sebas's: one button for the songs, as the space bar is): on a song it is >>, on the
+   last one the game's own (the station, the DJ), and on the station the game's own too, back to the first song.
+   Jingle Bell, the radio's hidden song, which the game plays for both << and >> pressed together (a game
+   controller's pad cannot), is reached with >> past Last Wave and with << before Magical Sound Shower (the other
+   one pressed with it) */
 void console_radio_buttons(int player, bool *music, bool *previous, bool *next);
 
 /* 2 PLAYERS in the title's menu where the build has none (a phone's): the port offers it each frame where it
@@ -86,7 +103,6 @@ enum
 };
 
 size_t console_pause_sprites(uint8_t *list, size_t room, int choice);
-size_t console_prompt_sprites(uint8_t *list, size_t room, const char *title, const char *const *items, int count, int choice);
 
 /* The route map beside the race: the port says each frame whether it has room for it (a tall screen's room
    under the picture); the right seat, unseen with one player, shows it then while the left one races, and
@@ -166,6 +182,7 @@ enum
 	PIXELS_SMOOTH,      /* sharp bilinear: square pixels with soft edges */
 	PIXELS_BILINEAR,    /* plain bilinear, softer */
 	PIXELS_CRT,         /* scanlines, a phosphor mask and a little vignette over smooth pixels */
+	PIXELS_CRT_SOFT,    /* the same, lighter (issue 82) */
 	PIXELS_KINDS
 };
 
@@ -210,6 +227,7 @@ extern const int console_wheel_rotations[WHEEL_ROTATIONS];    /* WHEEL_ROTATION_
 #define FORCE_STEP          10
 #define CENTRING_NORMAL     50
 #define VIBRATION_NORMAL    50
+#define TYRE_SLIP_NORMAL    20    /* (STEERING's TYRE SLIP, issue 48: a light shake, under the crashes') */
 
 typedef struct
 {
@@ -223,8 +241,10 @@ typedef struct
 	int music_volume;      /* SOUND's MUSIC, EFFECTS and VOICE (issue 57): 0-10, 5 the game's own */
 	int effects_volume;
 	int voice_volume;
-	int screen_x, screen_y;    /* OPTIONS > SCREEN (ORUNNERS_SCREEN_POSITION, a TV's port): the picture moved right and down, -16 to 16 */
+	bool all_songs;        /* SOUND's MUSIC BUTTON: ALL SONGS, the radio's MUSIC goes round the songs and the station
+	                          (console_radio_buttons); false, ARCADE: the cabinet's, the car's song and the station */
 	char name[CONSOLE_NAME_LENGTH + 1];    /* the player's, as the network's rooms show it */
+	bool room_code;        /* NETWORK's ROOM CODE (issue 33): a room hosted asks for a code, which its page shows */
 	bool both_radios;      /* OPTIONS > 2P MUSIC: the right seat's radio heard too, as the cabinets' (false: the left one's alone) */
 	bool fps;              /* OPTIONS > FPS: the frames a second at the picture's top right, and in a window's title */
 	int dead_zone;         /* STEERING: DEAD_ZONE_* */
@@ -233,21 +253,30 @@ typedef struct
 	int steering_speed;    /* STEERING: the keys' and pads', STEERING_LEVELS or STEERING_SPEED_INSTANT */
 	int centring;          /* STEERING: a racing wheel's spring, percent (FORCE_STEP) */
 	int vibration;         /* STEERING: the wheel motor's shake or rumble, percent (FORCE_STEP) */
+	int tyre_slip;         /* STEERING: the shake or rumble while the tyres slide past their grip, percent (FORCE_STEP),
+	                          and a racing wheel's spring eased then (0: neither; issue 48) */
 	bool phone_vibration;  /* STEERING (Android's): the phone itself vibrates too, for its touch controls */
 	bool changed;
 } console_window;
 
 extern console_window console_window_settings;
 
-/* OPTIONS > SOUND's MUSIC, EFFECTS and VOICE (issue 57, sound_mix.c): a MultiPCM sample's category by its address as
-   the chip has it (for sound_chips_set_categories), and the gains the settings give the sound chips now (for
-   sound_chips_set_gains: 'pcm' of MULTIPCM_CATEGORIES); 5 each, the board's sound to the bit */
-uint8_t console_sample_category(uint32_t address);
-void console_sound_gains(double *fm, int32_t *pcm);
+/* OPTIONS > SOUND's MUSIC, EFFECTS and VOICE (issue 57, sound_mix.c): a sound's category by its number and group of
+   samples (for sound_set_categories), and the gains the settings give each category now (for sound_set_gains:
+   SOUND_CATEGORIES of them); 5 each, the game's sound to the bit */
+uint8_t console_sample_category(unsigned number, unsigned group);
+void console_sound_gains(int32_t *gains);
 
 /* WIDE draws the frames wider (s32_video_set_wide_side): the columns more at each side, or 0 (WIDE off, or
    2 PLAYERS, whose screens are both the board's) */
 int console_wide_side(void);
+
+/* The picture the window shows of a screen with WIDE 'wide' (WIDE_*), in the game's pixels: the board's 320 with
+   WIDE_OFF, and 16:10's and 16:9's a little less than their frames (the screen's shape at 224 rows: 358 of 384, 398
+   of 416), 20:9's and 21:9's whole; and the columns of it at each side of the board's 320, for what is put against
+   the picture's edge (the version in OPTIONS: issues 21 and 62), 0 where console_wide_side is */
+int console_wide_shown_width(int wide);
+int console_wide_shown_side(void);
 
 /* Each frame, before VBLANK's sprites and the frame: WIDE's side for the video (s32_video_set_wide_side) and for
    the game's edges (screen_more_left and screen_more_right, support.h's SCREEN_MORE_LEFT and SCREEN_MORE_RIGHT) */
@@ -260,15 +289,6 @@ int console_wide_in_effect(void);
 
 /* The folder TIME ATTACK keeps its ghosts in (ghost_0.bin to ghost_9.bin, a goal each), with its separator */
 void console_ghost_folder(const char *folder);
-
-/* TIME ATTACK's fastest run, for a machine that keeps it elsewhere (the Dreamcast: a VMU file): sampled, a
-   few times a second, into a malloc'd buffer (0: none), read back (false: not a run), and a count that
-   changes when a new fastest run is kept */
-size_t console_ghost_export(uint8_t **result);
-bool console_ghost_import(const uint8_t *data, size_t size);
-uint32_t console_ghost_generation(void);
-void console_ghost_release(void);         /* (its memory back; read again through console_ghost_reload) */
-extern void (*console_ghost_reload)(void);
 
 /* The network game (NETWORK: rooms of up to four devices, network.c): the port runs it once each of its frames
    (60 a second), the game's frame run or not. While a race of it waits for a device unheard (true while

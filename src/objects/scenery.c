@@ -3,7 +3,7 @@
  *    Description: the road's objects: the streams that start them along the course, the scenery, the signs, the start gate and flagmen, the goal parades, the fork's branch
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    25-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -19,17 +19,19 @@
    route goes to (screen built_stage = stage), then stage_start = car built_segments (the segment the new
    stage starts at) and its stream; 3 (a fork) waits until the route's next stage is known (screen
    route_stage no longer stage), then goes on with the stream of the branch the car takes (car branch)
-   from the fork's table, the same stage_start. */
+   from the fork's branches, the same stage_start. */
 void CONSOLE_ORIGINAL(road_object_stream_read)(void)
 {
 	uint16_t position = 0;
-	uint32_t built_stage = 0, command_routine = 0, entry = 0, left_caller = 0;
+	uint32_t built_stage = 0, left_caller = 0;
+	const struct road_object_stream_entry *entry = NULL;
+	uint32_t command = 0;
 
 	switch (current_object->state)
 	{
 	case 0:
 		current_object->state++;
-		current_object->road_object_stream.stream = road_object_streams[screen->built_stage];
+		host_of(current_object)->road_object_stream.stream = road_object_streams[screen->built_stage];
 		return;
 	case 1:
 		break;
@@ -39,37 +41,35 @@ void CONSOLE_ORIGINAL(road_object_stream_read)(void)
 		current_object->state--;
 		built_stage = screen->built_stage;
 		current_object->road_object_stream.stage_start = player_car->built_segments;
-		current_object->road_object_stream.stream = road_object_streams[built_stage];
+		host_of(current_object)->road_object_stream.stream = road_object_streams[built_stage];
 		break;
 	case 3:
 		if (screen->route_stage == current_object->road_object_stream.stage)
 			return;
 		current_object->state -= 2u;
-		current_object->road_object_stream.stream = ROAD_OBJECT_STREAM_FORKS(current_object->road_object_stream.stream)[player_car->branch];
+		host_of(current_object)->road_object_stream.stream = host_of(current_object)->road_object_stream.stream->branch_streams[player_car->branch];
 		break;
 	}
-	entry = current_object->road_object_stream.stream;
+	entry = host_of(current_object)->road_object_stream.stream;
 	for (;;)
 	{
-		position = (uint16_t)ROAD_OBJECT_STREAM_ENTRY(entry)->position;
-		entry += 2u;
+		position = (uint16_t)entry->position;
 		if ((int16_t)player_car->stage_segments < (int16_t)position)
 			break;
-		command_routine = road_object_stream_command_jumps[ROAD_OBJECT_STREAM_ENTRY(entry - 0x2u)->command];
+		command = entry->command;
 		left_caller = 0u;
-		entry += 2u;
-		switch (command_routine)
+		switch (command)
 		{
-		case 0x012758u:
+		case 0:
 			entry = road_object_stream_start_object(position, entry);
 			break;
-		case 0x012777u:
+		case 1:
 			left_caller = road_object_stream_stage_end();
 			break;
-		case 0x01279Cu:
+		case 2:
 			left_caller = road_object_stream_end();
 			break;
-		case 0x012786u:
+		case 3:
 			left_caller = road_object_stream_fork(entry);
 			break;
 		}
@@ -81,18 +81,19 @@ void CONSOLE_ORIGINAL(road_object_stream_read)(void)
 /* Command 0 of a stream: starts an object (start_object) at the record's position plus stage_start
    (field 1C), with the record's handler and its parameter in field 18 (most often the address of the
    object's record in the ROM), and moves the stream past the record. */
-uint32_t road_object_stream_start_object(uint16_t position, uint32_t entry)
+const struct road_object_stream_entry *road_object_stream_start_object(uint16_t position, const struct road_object_stream_entry *entry)
 {
 	struct object *object = NULL;
+	const struct road_object_stream_entry *next_entry = NULL;
 
 	object = start_object();
 	object->position = position + current_object->road_object_stream.stage_start;
-	object->handler = function_number(ROAD_OBJECT_STREAM_ENTRY(entry - 0x4u)->handler);
-	entry += 4u;
-	object->parameter = ROAD_OBJECT_STREAM_ENTRY(entry - 0x8u)->parameter;
-	entry += 4u;
-	current_object->road_object_stream.stream = entry;
-	return entry;
+	object->handler = entry->handler;
+	object->parameter = entry->parameter;
+	host_of(object)->parameter = entry->record;
+	next_entry = entry->next;
+	host_of(current_object)->road_object_stream.stream = next_entry;
+	return next_entry;
 }
 
 /* Command 1: the stage's stream is over; notes the stage the route goes to next (screen route_stage) in
@@ -107,14 +108,14 @@ uint32_t road_object_stream_stage_end(void)
 	return left_caller;
 }
 
-/* Command 3, a fork: keeps the address of the table of the branches' streams in stream, the current
-   stage (screen built_stage) in stage, and waits for the branch (state 3). */
-uint32_t road_object_stream_fork(uint32_t branch_streams)
+/* Command 3, a fork: keeps the entry after it, its branches' streams, in stream, the current stage
+   (screen built_stage) in stage, and waits for the branch (state 3). */
+uint32_t road_object_stream_fork(const struct road_object_stream_entry *entry)
 {
 	uint32_t left_caller = 0;
 
 	current_object->state += 2u;
-	current_object->road_object_stream.stream = branch_streams;
+	host_of(current_object)->road_object_stream.stream = entry->next;
 	current_object->road_object_stream.stage = screen->built_stage;
 	left_caller = 1u;
 	return left_caller;
@@ -148,11 +149,11 @@ void crest_clip_update(void)
 	case 0:
 		current_object->state++;
 		current_object->draw_mode = 6u;
-		current_object->crest_clip.clip_entry = address_of(current_object) + 0x80u;
-		current_object->crest_clip.clip_command = 0x7000u;
-		current_object->crest_clip.clip_bottom = 0xDFu;
-		current_object->crest_clip.clip_left = 0u;
-		current_object->crest_clip.clip_right = 0x13Fu;
+		host_of(current_object)->crest_clip.clip_entry = &current_object->crest_clip.clip;
+		current_object->crest_clip.clip.command = 0x7000u;
+		current_object->crest_clip.clip.bottom = 0xDFu;
+		current_object->crest_clip.clip.left = 0u;
+		current_object->crest_clip.clip.right = 0x13Fu;
 		break;
 	case 1:
 		break;
@@ -168,7 +169,7 @@ void crest_clip_update(void)
 		if (depth_layer < current_object->depth_layer)
 		{
 			current_object->depth_layer = depth_layer;
-			current_object->crest_clip.clip_bottom = screen->crest_heights[(int32_t)crest] + screen->sprite_origin_y - 1u;
+			current_object->crest_clip.clip.bottom = screen->crest_heights[(int32_t)crest] + screen->sprite_origin_y - 1u;
 			draw_object(depth_layer);
 		}
 		current_object->crest_clip.crest++;
@@ -180,19 +181,17 @@ void crest_clip_update(void)
    without a hit box) road_row_draw only. Ends when road_row_draw finds the whole row behind the view. */
 void scenery_update(void)
 {
-	uint32_t along_distance = 0, next_hit_box = 0;
-
 	switch (current_object->state)
 	{
 	case 0:
 		road_row_start();
 		return;
 	case 1:
-		road_row_crash_check(&along_distance, &next_hit_box);
-		road_row_draw(along_distance, next_hit_box, &r12, &r14);
+		road_row_crash_check();
+		road_row_draw();
 		return;
 	case 2:
-		road_row_draw(0u, 0u, &r12, &r14);
+		road_row_draw();
 		return;
 	}
 }
@@ -210,7 +209,7 @@ void road_row_start(void)
 	const struct road_row_record *road_row_record = NULL;
 
 	current_object->state++;
-	road_row_record = rom_pointer(current_object->road_row.record);
+	road_row_record = host_of(current_object)->road_row.record;
 	animation = road_row_record->animation;
 	current_object->palette = road_row_record->palette;
 	current_object->flags |= road_row_record->flags;
@@ -221,9 +220,9 @@ void road_row_start(void)
 	current_object->y_offset = road_row_record->y_offset;
 	current_object->road_row.spacing = road_row_record->spacing;
 	current_object->road_row.count = road_row_record->count;
-	if ((road_row_record->hit_box[0] | road_row_record->hit_box[1]) == 0u)
+	if ((road_row_record->hit_box.along_start | road_row_record->hit_box.along_end) == 0u)
 		current_object->state++;
-	current_object->road_row.hit_box = address_of(&road_row_record->hit_box[0]);
+	host_of(current_object)->road_row.hit_box = &road_row_record->hit_box;
 	animation_start(animation);
 	position = (uint16_t)current_object->position;
 	row_length = (uint16_t)(current_object->road_row.spacing * (current_object->road_row.count - 1u) + 1u);
@@ -239,7 +238,7 @@ void road_row_start(void)
 void flashing_scenery_update(void)
 {
 	uint16_t position = 0, row_length = 0;
-	uint32_t along_distance = 0, animation = 0, element = 0, next_hit_box = 0;
+	uint32_t animation = 0, element = 0;
 	const unaligned_int16 *palettes = NULL;
 	const struct flashing_scenery_record *record = NULL;
 
@@ -247,9 +246,9 @@ void flashing_scenery_update(void)
 	{
 	case 0:
 		current_object->state++;
-		record = rom_pointer(current_object->flashing_scenery.palette_cycle);
+		record = host_of(current_object)->flashing_scenery.record;
 		animation = record->animation;
-		current_object->flashing_scenery.palette_cycle = record->palettes;
+		host_of(current_object)->flashing_scenery.palette_cycle = record->palettes;
 		current_object->flags |= record->flags;
 		current_object->flashing_scenery.size_table = record->size_table;
 		current_object->scale_shift = record->scale_shift;
@@ -258,9 +257,9 @@ void flashing_scenery_update(void)
 		current_object->y_offset = record->y_offset;
 		current_object->flashing_scenery.spacing = record->spacing;
 		current_object->flashing_scenery.count = record->count;
-		if ((record->hit_box[0] | record->hit_box[1]) == 0u)
+		if ((record->hit_box.along_start | record->hit_box.along_end) == 0u)
 			current_object->state++;
-		current_object->flashing_scenery.hit_box = address_of(&record->hit_box[0]);
+		host_of(current_object)->flashing_scenery.hit_box = &record->hit_box;
 		animation_start(animation);
 		position = (uint16_t)current_object->position;
 		row_length = (uint16_t)(current_object->flashing_scenery.spacing * (current_object->flashing_scenery.count - 1u) + 1u);
@@ -268,33 +267,33 @@ void flashing_scenery_update(void)
 		current_object->flashing_scenery.end_position = position + row_length;
 		return;
 	case 1:
-		road_row_crash_check(&along_distance, &next_hit_box);
-		palettes = rom_pointer(current_object->flashing_scenery.palette_cycle);
+		road_row_crash_check();
+		palettes = host_of(current_object)->flashing_scenery.palette_cycle;
 		element = palettes[0];
 		palettes++;
 		if ((int16_t)element < 0)
 		{
-			palettes = rom_pointer(address_of(palettes) + element);
+			palettes -= (0u - element) / 2u;
 			element = (uint16_t)palettes[0];
 			palettes++;
 		}
 		current_object->palette = element;
-		current_object->flashing_scenery.palette_cycle = address_of(palettes);
-		road_row_draw(along_distance, next_hit_box, &r12, &r14);
+		host_of(current_object)->flashing_scenery.palette_cycle = palettes;
+		road_row_draw();
 		return;
 	case 2:
-		palettes = rom_pointer(current_object->flashing_scenery.palette_cycle);
+		palettes = host_of(current_object)->flashing_scenery.palette_cycle;
 		element = palettes[0];
 		palettes++;
 		if ((int16_t)element < 0)
 		{
-			palettes = rom_pointer(address_of(palettes) + element);
+			palettes -= (0u - element) / 2u;
 			element = (uint16_t)palettes[0];
 			palettes++;
 		}
 		current_object->palette = element;
-		current_object->flashing_scenery.palette_cycle = address_of(palettes);
-		road_row_draw(along_distance, next_hit_box, &r12, &r14);
+		host_of(current_object)->flashing_scenery.palette_cycle = palettes;
+		road_row_draw();
 		return;
 	}
 }
@@ -304,20 +303,18 @@ void flashing_scenery_update(void)
    hit box) road_row_pair_draw only. */
 void scenery_pair_update(void)
 {
-	uint32_t along_distance = 0, next_hit_box = 0;
-
 	switch (current_object->state)
 	{
 	case 0:
 		road_row_start();
 		return;
 	case 1:
-		road_row_pair_crash_check(&along_distance, &next_hit_box);
+		road_row_pair_crash_check();
 		break;
 	case 2:
 		break;
 	}
-	road_row_pair_draw(along_distance, next_hit_box, &r12, &r14);
+	road_row_pair_draw();
 }
 
 /* Animated scenery high over the road, drawn from the middle of the screen instead of the road's centre
@@ -326,8 +323,6 @@ void scenery_pair_update(void)
    records have no hit box); 1 and 2 animation_advance and road_row_draw. */
 void overhead_scenery_update(void)
 {
-	uint32_t animation_order = 0;
-
 	switch (current_object->state)
 	{
 	case 0:
@@ -336,8 +331,8 @@ void overhead_scenery_update(void)
 		return;
 	case 1:
 	case 2:
-		animation_order = animation_advance(0u);
-		road_row_draw(animation_order, 0u, &r12, &r14);
+		animation_advance();
+		road_row_draw();
 		return;
 	}
 }
@@ -355,8 +350,8 @@ void CONSOLE_ORIGINAL(aurora_update)(void)
 	{
 	case 0:
 		current_object->state++;
-		record = rom_pointer(current_object->aurora.animation_list);
-		current_object->aurora.animation_list = record->animations;
+		record = host_of(current_object)->aurora.record;
+		host_of(current_object)->aurora.animation_list = record->animations;
 		current_object->palette = record->palette;
 		current_object->flags |= record->flags;
 		current_object->aurora.animation_frames = record->animation_frames;
@@ -383,7 +378,7 @@ void CONSOLE_ORIGINAL(aurora_update)(void)
 		aurora_count_down();
 		if ((current_object->aurora.countdown & 1u) == 0u)
 			return;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	case 2:
@@ -392,7 +387,7 @@ void CONSOLE_ORIGINAL(aurora_update)(void)
 	aurora_count_down();
 	if ((current_object->aurora.countdown & 1u) == 0u)
 		return;
-	animation_advance(0u);
+	animation_advance();
 	draw_object(0u);
 }
 
@@ -417,17 +412,17 @@ void aurora_next_animation(void)
 	uint32_t animation = 0, element = 0;
 	const unaligned_int16 *animations = NULL;
 
-	animations = rom_pointer(current_object->aurora.animation_list);
+	animations = host_of(current_object)->aurora.animation_list;
 	element = animations[0];
 	animations++;
 	if ((int16_t)element < 0)
 	{
-		animations = rom_pointer(address_of(animations) + element);
+		animations -= (0u - element) / 2u;
 		element = animations[0];
 		animations++;
 	}
 	animation = element;
-	current_object->aurora.animation_list = address_of(animations);
+	host_of(current_object)->aurora.animation_list = animations;
 	current_object->aurora.countdown = current_object->aurora.animation_frames;
 	animation_start(animation);
 }
@@ -437,19 +432,17 @@ void aurora_next_animation(void)
    road_row_draw; 2 road_row_draw only. A car that hits one is slowed, not crashed. */
 void fork_sign_update(void)
 {
-	uint32_t along_distance = 0, next_hit_box = 0;
-
 	switch (current_object->state)
 	{
 	case 0:
 		road_row_start();
 		return;
 	case 2:
-		road_row_draw(0u, 0u, &r12, &r14);
+		road_row_draw();
 		return;
 	case 1:
-		fork_sign_hit_check(&along_distance, &next_hit_box);
-		road_row_draw(along_distance, next_hit_box, &r12, &r14);
+		fork_sign_hit_check();
+		road_row_draw();
 		return;
 	}
 }
@@ -458,21 +451,19 @@ void fork_sign_update(void)
    state: 0 road_row_start_copy; 1 road_row_crash_check; 1 and 2 animation_advance and road_row_draw. */
 void animated_scenery_update(void)
 {
-	uint32_t along_distance = 0, next_hit_box = 0;
-
 	switch (current_object->state)
 	{
 	case 0:
 		road_row_start_copy();
 		return;
 	case 1:
-		road_row_crash_check(&along_distance, &next_hit_box);
+		road_row_crash_check();
 		break;
 	case 2:
 		break;
 	}
-	along_distance = animation_advance(along_distance);
-	road_row_draw(along_distance, next_hit_box, &r12, &r14);
+	animation_advance();
+	road_row_draw();
 }
 
 /* The same code as road_row_start, at another address: the first step of animated_scenery and
@@ -484,7 +475,7 @@ void road_row_start_copy(void)
 	const struct road_row_record *road_row_record = NULL;
 
 	current_object->state++;
-	road_row_record = rom_pointer(current_object->road_row.record);
+	road_row_record = host_of(current_object)->road_row.record;
 	animation = road_row_record->animation;
 	current_object->palette = road_row_record->palette;
 	current_object->flags |= road_row_record->flags;
@@ -495,9 +486,9 @@ void road_row_start_copy(void)
 	current_object->y_offset = road_row_record->y_offset;
 	current_object->road_row.spacing = road_row_record->spacing;
 	current_object->road_row.count = road_row_record->count;
-	if ((road_row_record->hit_box[0] | road_row_record->hit_box[1]) == 0u)
+	if ((road_row_record->hit_box.along_start | road_row_record->hit_box.along_end) == 0u)
 		current_object->state++;
-	current_object->road_row.hit_box = address_of(&road_row_record->hit_box[0]);
+	host_of(current_object)->road_row.hit_box = &road_row_record->hit_box;
 	animation_start(animation);
 	position = (uint16_t)current_object->position;
 	row_length = (uint16_t)(current_object->road_row.spacing * (current_object->road_row.count - 1u) + 1u);
@@ -510,21 +501,19 @@ void road_row_start_copy(void)
    road_row_pair_crash_check; 1 and 2 animation_advance and road_row_pair_draw. */
 void animated_scenery_pair_update(void)
 {
-	uint32_t along_distance = 0, next_hit_box = 0;
-
 	switch (current_object->state)
 	{
 	case 0:
 		road_row_start_copy();
 		return;
 	case 1:
-		road_row_pair_crash_check(&along_distance, &next_hit_box);
+		road_row_pair_crash_check();
 		break;
 	case 2:
 		break;
 	}
-	along_distance = animation_advance(along_distance);
-	road_row_pair_draw(along_distance, next_hit_box, &r12, &r14);
+	animation_advance();
+	road_row_pair_draw();
 }
 
 /* What walks across the road as the car comes near (the camels of the desert stages). By state: 0 reads
@@ -547,7 +536,7 @@ void road_crosser_update(void)
 	{
 	case 0:
 		current_object->state++;
-		road_crosser_record = rom_pointer(current_object->road_crosser.record);
+		road_crosser_record = host_of(current_object)->road_crosser.record;
 		animation = road_crosser_record->animation;
 		if (animation == SWORDFISH)
 		{
@@ -572,7 +561,7 @@ void road_crosser_update(void)
 		current_object->road_crosser.draw_distance = draw_distance;
 		return;
 	case 1:
-		if ((int16_t)RACE(screen->race_copy)->state.window_segment <= current_object->road_crosser.appear_position)
+		if ((int16_t)host_of(screen)->race_copy->state.window_segment <= current_object->road_crosser.appear_position)
 			return;
 		current_object->state++;
 		if ((int16_t)player_car->segment < current_object->road_crosser.trigger_position)
@@ -589,7 +578,7 @@ void road_crosser_update(void)
 			current_object->position++;
 			if ((int16_t)(0u - current_object->road_crosser.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
-				animation_advance(0u);
+				animation_advance();
 				draw_object(0u);
 				if (current_object->road_crosser.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->road_crosser.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -613,7 +602,7 @@ void road_crosser_update(void)
 			current_object->position++;
 			if ((int16_t)(0u - current_object->road_crosser.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
-				animation_advance(0u);
+				animation_advance();
 				draw_object(0u);
 				if (current_object->road_crosser.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->road_crosser.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -629,7 +618,7 @@ void road_crosser_update(void)
 			current_object->position++;
 			if ((int16_t)(0u - current_object->road_crosser.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
-				animation_advance(0u);
+				animation_advance();
 				draw_object(0u);
 				if (current_object->road_crosser.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->road_crosser.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -660,7 +649,7 @@ void kangaroo_update(void)
 	{
 	case 0:
 		current_object->state++;
-		road_crosser_record = rom_pointer(current_object->kangaroo.record);
+		road_crosser_record = host_of(current_object)->kangaroo.record;
 		animation = road_crosser_record->animation;
 		current_object->kangaroo.hop_animation = road_crosser_record->crossing_animation;
 		current_object->palette = road_crosser_record->palette;
@@ -679,7 +668,7 @@ void kangaroo_update(void)
 		current_object->kangaroo.draw_distance = draw_distance;
 		return;
 	case 1:
-		if ((int16_t)RACE(screen->race_copy)->state.window_segment <= current_object->kangaroo.appear_position)
+		if ((int16_t)host_of(screen)->race_copy->state.window_segment <= current_object->kangaroo.appear_position)
 			return;
 		current_object->state++;
 		if ((int16_t)player_car->segment < current_object->kangaroo.trigger_position)
@@ -705,7 +694,7 @@ void kangaroo_update(void)
 			if ((int16_t)(0u - current_object->kangaroo.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
 				current_object->position_fraction = position_fraction;
-				animation_advance(0u);
+				animation_advance();
 				draw_object(position_fraction);
 				if (current_object->kangaroo.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->kangaroo.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -715,7 +704,7 @@ void kangaroo_update(void)
 			return;
 		}
 		current_object->position_fraction = position_fraction;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(position_fraction);
 		if (current_object->kangaroo.screen_x < FROM_MIDDLE(PAST_LEFT(0x50)) || current_object->kangaroo.screen_x > FROM_MIDDLE(PAST_RIGHT(0x90)))
 		{
@@ -748,7 +737,7 @@ void kangaroo_update(void)
 			if ((int16_t)(0u - current_object->kangaroo.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
 				current_object->position_fraction = position_fraction;
-				animation_advance(0u);
+				animation_advance();
 				draw_object(position_fraction);
 				if (current_object->kangaroo.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->kangaroo.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -758,7 +747,7 @@ void kangaroo_update(void)
 			return;
 		}
 		current_object->position_fraction = position_fraction;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(position_fraction);
 		if (current_object->kangaroo.screen_x < FROM_MIDDLE(PAST_LEFT(0x50)) || current_object->kangaroo.screen_x > FROM_MIDDLE(PAST_RIGHT(0x90)))
 		{
@@ -783,7 +772,7 @@ void kangaroo_update(void)
 			if ((int16_t)(0u - current_object->kangaroo.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
 				current_object->position_fraction = position_fraction;
-				animation_advance(0u);
+				animation_advance();
 				draw_object(position_fraction);
 				if (current_object->kangaroo.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->kangaroo.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -793,7 +782,7 @@ void kangaroo_update(void)
 			return;
 		}
 		current_object->position_fraction = position_fraction;
-		animation_advance(0u);
+		animation_advance();
 		draw_object(position_fraction);
 		if (current_object->kangaroo.screen_x < FROM_MIDDLE(PAST_LEFT(0x50)) || current_object->kangaroo.screen_x > FROM_MIDDLE(PAST_RIGHT(0x90)))
 		{
@@ -823,7 +812,7 @@ void moving_scenery_update(void)
 	{
 	case 0:
 		current_object->state++;
-		moving_scenery_record = rom_pointer(current_object->moving_scenery.record);
+		moving_scenery_record = host_of(current_object)->moving_scenery.record;
 		animation = moving_scenery_record->animation;
 		current_object->palette = moving_scenery_record->palette;
 		current_object->flags |= moving_scenery_record->flags;
@@ -845,7 +834,7 @@ void moving_scenery_update(void)
 		current_object->moving_scenery.draw_distance = draw_distance;
 		return;
 	case 1:
-		if ((int16_t)RACE(screen->race_copy)->state.window_segment <= current_object->moving_scenery.trigger_position)
+		if ((int16_t)host_of(screen)->race_copy->state.window_segment <= current_object->moving_scenery.trigger_position)
 			return;
 		current_object->state++;
 		if ((int16_t)player_car->window_segment < current_object->position)
@@ -855,7 +844,7 @@ void moving_scenery_update(void)
 			current_object->position += current_object->moving_scenery.road_speed;
 			if ((int16_t)(0u - current_object->moving_scenery.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
-				animation_advance(0u);
+				animation_advance();
 				draw_object(0u);
 				if (current_object->moving_scenery.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->moving_scenery.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -872,7 +861,7 @@ void moving_scenery_update(void)
 			current_object->position += current_object->moving_scenery.road_speed;
 			if ((int16_t)(0u - current_object->moving_scenery.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
-				animation_advance(0u);
+				animation_advance();
 				draw_object(0u);
 				if (current_object->moving_scenery.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->moving_scenery.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -904,7 +893,7 @@ void swooping_helicopter_update(void)
 	{
 	case 0:
 		current_object->state++;
-		swooping_helicopter_record = rom_pointer(current_object->swooping_helicopter.record);
+		swooping_helicopter_record = host_of(current_object)->swooping_helicopter.record;
 		animation = swooping_helicopter_record->animation;
 		current_object->palette = swooping_helicopter_record->palette;
 		current_object->flags |= swooping_helicopter_record->flags;
@@ -928,7 +917,7 @@ void swooping_helicopter_update(void)
 		current_object->swooping_helicopter.draw_distance = draw_distance;
 		return;
 	case 1:
-		if (current_object->swooping_helicopter.trigger_position < (int16_t)RACE(screen->race_copy)->state.window_segment)
+		if (current_object->swooping_helicopter.trigger_position < (int16_t)host_of(screen)->race_copy->state.window_segment)
 		{
 			current_object->state++;
 			current_object->swooping_helicopter.dive_countdown = current_object->swooping_helicopter.dive_frames;
@@ -945,7 +934,7 @@ void swooping_helicopter_update(void)
 			current_object->position += current_object->swooping_helicopter.road_speed;
 			if ((int16_t)(0u - current_object->swooping_helicopter.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 			{
-				animation_advance(0u);
+				animation_advance();
 				draw_object(0u);
 				if (current_object->swooping_helicopter.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->swooping_helicopter.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 					return;
@@ -966,7 +955,7 @@ void swooping_helicopter_update(void)
 		current_object->position += current_object->swooping_helicopter.road_speed;
 		if ((int16_t)(0u - current_object->swooping_helicopter.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 		{
-			animation_advance(0u);
+			animation_advance();
 			draw_object(0u);
 			if (current_object->swooping_helicopter.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->swooping_helicopter.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 				return;
@@ -986,7 +975,7 @@ void swooping_helicopter_update(void)
 		current_object->position += current_object->swooping_helicopter.road_speed;
 		if ((int16_t)(0u - current_object->swooping_helicopter.draw_distance + current_object->position) < (int16_t)player_car->window_segment)
 		{
-			animation_advance(0u);
+			animation_advance();
 			draw_object(0u);
 			if (current_object->swooping_helicopter.screen_x >= FROM_MIDDLE(PAST_LEFT(0x50)) && current_object->swooping_helicopter.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x90)))
 				return;
@@ -1007,14 +996,14 @@ void swooping_helicopter_update(void)
 void start_gate_update(void)
 {
 	uint16_t position = 0, row_length = 0;
-	uint32_t animation = 0, ignored = 0, ignored_2 = 0, seconds_left = 0;
+	uint32_t animation = 0, seconds_left = 0;
 	const struct start_gate_record *start_gate_record = NULL;
 
 	switch (current_object->state)
 	{
 	case 0:
 		current_object->state++;
-		start_gate_record = rom_pointer(current_object->start_gate.record);
+		start_gate_record = host_of(current_object)->start_gate.record;
 		animation = start_gate_record->animation;
 		current_object->palette = start_gate_record->palette;
 		current_object->flags |= start_gate_record->flags;
@@ -1025,9 +1014,9 @@ void start_gate_update(void)
 		current_object->y_offset = start_gate_record->y_offset;
 		current_object->start_gate.spacing = start_gate_record->spacing;
 		current_object->start_gate.count = start_gate_record->count;
-		if ((start_gate_record->hit_box[0] | start_gate_record->hit_box[1]) == 0u)
+		if ((start_gate_record->hit_box.along_start | start_gate_record->hit_box.along_end) == 0u)
 			current_object->state++;
-		current_object->start_gate.hit_box = address_of(&start_gate_record->hit_box[0]);
+		host_of(current_object)->start_gate.hit_box = &start_gate_record->hit_box;
 		animation_start(animation);
 		position = (uint16_t)current_object->position;
 		row_length = (uint16_t)(current_object->start_gate.spacing * (current_object->start_gate.count - 1u) + 1u);
@@ -1035,11 +1024,11 @@ void start_gate_update(void)
 		current_object->start_gate.end_position = position + row_length;
 		return;
 	case 1:
-		road_row_crash_check(&ignored, &ignored_2);
+		road_row_crash_check();
 		draw_object(0u);
 		return;
 	case 2:
-		seconds_left = OBJECT(player_car->object)->player_car.timer;
+		seconds_left = host_of(player_car)->object->player_car.timer;
 		seconds_left = (uint16_t)(seconds_left + 0x1Du);
 		seconds_left = seconds_left / 0x1Eu;
 		current_object->palette = start_gate_light_palettes[seconds_left];
@@ -1067,7 +1056,7 @@ void start_flagman_update(void)
 	{
 	case 0:
 		current_object->state++;
-		flagman_record = rom_pointer(current_object->start_flagman.record);
+		flagman_record = host_of(current_object)->start_flagman.record;
 		animation = flagman_record->animation;
 		current_object->start_flagman.go_animation = flagman_record->waving_animation;
 		current_object->palette = flagman_record->palette;
@@ -1079,7 +1068,7 @@ void start_flagman_update(void)
 		current_object->scale_shift = 1u;
 		return;
 	case 1:
-		if (OBJECT(player_car->object)->player_car.timer != 0u)
+		if (host_of(player_car)->object->player_car.timer != 0u)
 		{
 			draw_object(0u);
 			return;
@@ -1093,7 +1082,7 @@ void start_flagman_update(void)
 			current_object->flags_high = 0u;
 			return;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	case 2:
@@ -1103,7 +1092,7 @@ void start_flagman_update(void)
 			current_object->flags_high = 0u;
 			return;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
@@ -1124,7 +1113,7 @@ void flagman_update(void)
 	switch (current_object->state)
 	{
 	case 0:
-		flagman_record = rom_pointer(current_object->flagman.record);
+		flagman_record = host_of(current_object)->flagman.record;
 		animation = flagman_record->animation;
 		current_object->flagman.in_view_animation = flagman_record->waving_animation;
 		current_object->palette = flagman_record->palette;
@@ -1142,7 +1131,7 @@ void flagman_update(void)
 		current_object->flagman.draw_distance = draw_distance;
 		return;
 	case 1:
-		if ((int16_t)RACE(screen->race_copy)->state.window_segment <= current_object->flagman.appear_position)
+		if ((int16_t)host_of(screen)->race_copy->state.window_segment <= current_object->flagman.appear_position)
 			return;
 		current_object->state++;
 		in_view_animation = current_object->flagman.in_view_animation;
@@ -1153,7 +1142,7 @@ void flagman_update(void)
 			current_object->flags_high = 0u;
 			return;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	case 2:
@@ -1163,7 +1152,7 @@ void flagman_update(void)
 			current_object->flags_high = 0u;
 			return;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
@@ -1183,7 +1172,7 @@ void start_balloon_update(void)
 	{
 	case 0:
 		current_object->state++;
-		start_balloon_record = rom_pointer(current_object->start_balloon.record);
+		start_balloon_record = host_of(current_object)->start_balloon.record;
 		animation = start_balloon_record->animation;
 		current_object->palette = start_balloon_record->palette;
 		current_object->side = start_balloon_record->side;
@@ -1194,7 +1183,7 @@ void start_balloon_update(void)
 		current_object->scale_shift = 1u;
 		return;
 	case 1:
-		if (OBJECT(player_car->object)->player_car.timer != 0u)
+		if (host_of(player_car)->object->player_car.timer != 0u)
 			return;
 		current_object->state++;
 		if (current_object->position <= (int16_t)player_car->window_segment || current_object->y_offset < -0x3000)
@@ -1202,7 +1191,7 @@ void start_balloon_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		animation_advance(0u);
+		animation_advance();
 		rise_speed = (uint16_t)(current_object->start_balloon.rise_speed + 1u);
 		current_object->start_balloon.rise_speed = rise_speed;
 		current_object->y_offset -= rise_speed >> 1;
@@ -1215,7 +1204,7 @@ void start_balloon_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		animation_advance(0u);
+		animation_advance();
 		rise_speed = (uint16_t)(current_object->start_balloon.rise_speed + 1u);
 		current_object->start_balloon.rise_speed = rise_speed;
 		current_object->y_offset -= rise_speed >> 1;
@@ -1301,10 +1290,10 @@ void west_east_panel_update(void)
 		current_object->y -= 2u;
 		if (current_object->y == 0xDCu)
 			current_object->state++;
-		if (RACE(screen->host_record)->state.time_left != 0u && player_car->segment <= 0x250u)
+		if (host_of(screen)->host_record->state.time_left != 0u && player_car->segment <= 0x250u)
 		{
 			palette = current_object->west_east_panel.colour_count;
-			palette = (palette & ~0xFFu) | (uint8_t)(palette + 1u);
+			palette = (uint8_t)(palette + 1u);
 			current_object->west_east_panel.colour_count = palette;
 			current_object->palette = ((palette >> 2) & 3u) + current_object->west_east_panel.base_palette;
 			draw_object(palette);
@@ -1315,7 +1304,7 @@ void west_east_panel_update(void)
 		if (current_object->y != 0x118u)
 		{
 			palette = current_object->west_east_panel.colour_count;
-			palette = (palette & ~0xFFu) | (uint8_t)(palette + 1u);
+			palette = (uint8_t)(palette + 1u);
 			current_object->west_east_panel.colour_count = palette;
 			current_object->palette = ((palette >> 2) & 3u) + current_object->west_east_panel.base_palette;
 			draw_object(palette);
@@ -1325,10 +1314,10 @@ void west_east_panel_update(void)
 		current_object->flags_high = 0u;
 		return;
 	case 2:
-		if (RACE(screen->host_record)->state.time_left != 0u && player_car->segment <= 0x250u)
+		if (host_of(screen)->host_record->state.time_left != 0u && player_car->segment <= 0x250u)
 		{
 			palette = current_object->west_east_panel.colour_count;
-			palette = (palette & ~0xFFu) | (uint8_t)(palette + 1u);
+			palette = (uint8_t)(palette + 1u);
 			current_object->west_east_panel.colour_count = palette;
 			current_object->palette = ((palette >> 2) & 3u) + current_object->west_east_panel.base_palette;
 			draw_object(palette);
@@ -1339,7 +1328,7 @@ void west_east_panel_update(void)
 		if (current_object->y != 0x118u)
 		{
 			palette = current_object->west_east_panel.colour_count;
-			palette = (palette & ~0xFFu) | (uint8_t)(palette + 1u);
+			palette = (uint8_t)(palette + 1u);
 			current_object->west_east_panel.colour_count = palette;
 			current_object->palette = ((palette >> 2) & 3u) + current_object->west_east_panel.base_palette;
 			draw_object(palette);
@@ -1353,7 +1342,7 @@ void west_east_panel_update(void)
 		if (current_object->y != 0x118u)
 		{
 			palette = current_object->west_east_panel.colour_count;
-			palette = (palette & ~0xFFu) | (uint8_t)(palette + 1u);
+			palette = (uint8_t)(palette + 1u);
 			current_object->west_east_panel.colour_count = palette;
 			current_object->palette = ((palette >> 2) & 3u) + current_object->west_east_panel.base_palette;
 			draw_object(palette);
@@ -1375,14 +1364,14 @@ void west_east_panel_update(void)
 void santa_sleigh_update(void)
 {
 	uint16_t draw_distance = 0, position = 0;
-	uint32_t animation = 0, ignored = 0, sound = 0;
+	uint32_t animation = 0, sound = 0;
 	const struct santa_sleigh_record *santa_sleigh_record = NULL;
 	uint8_t sound_countdown = 0, sound_countdown_2 = 0;
 
 	switch (current_object->state)
 	{
 	case 0:
-		santa_sleigh_record = rom_pointer(current_object->santa_sleigh.record);
+		santa_sleigh_record = host_of(current_object)->santa_sleigh.record;
 		animation = santa_sleigh_record->animation;
 		if (animation == ORCA)
 			current_object->y_offset = -0x180;
@@ -1406,7 +1395,7 @@ void santa_sleigh_update(void)
 		current_object->santa_sleigh.draw_distance = draw_distance;
 		return;
 	case 1:
-		if ((int16_t)RACE(screen->race_copy)->state.window_segment <= current_object->santa_sleigh.appear_position)
+		if ((int16_t)host_of(screen)->race_copy->state.window_segment <= current_object->santa_sleigh.appear_position)
 			return;
 		current_object->state++;
 	case 2:
@@ -1419,7 +1408,7 @@ void santa_sleigh_update(void)
 			request_sound((uint8_t)sound);
 		}
 		current_object->x_offset += current_object->santa_sleigh.x_speed;
-		animation_advance(0u);
+		animation_advance();
 		if (current_object->santa_sleigh.screen_x >= FROM_MIDDLE(PAST_LEFT(0x10)))
 		{
 			draw_object(sound);
@@ -1436,7 +1425,7 @@ void santa_sleigh_update(void)
 			request_sound((uint8_t)sound);
 		}
 		current_object->x_offset -= current_object->santa_sleigh.x_speed;
-		animation_advance(ignored);
+		animation_advance();
 		if (current_object->santa_sleigh.screen_x > FROM_MIDDLE(PAST_RIGHT(0x50)))
 		{
 			current_object->state = 2u;
@@ -1454,7 +1443,7 @@ void santa_sleigh_update(void)
 			request_sound((uint8_t)sound);
 		}
 		current_object->x_offset -= current_object->santa_sleigh.x_speed;
-		animation_advance(ignored);
+		animation_advance();
 		if (current_object->santa_sleigh.screen_x > FROM_MIDDLE(PAST_RIGHT(0x50)))
 		{
 			current_object->state = 2u;
@@ -1475,13 +1464,13 @@ void santa_sleigh_update(void)
 void goal_parade_rightward_update(void)
 {
 	uint16_t draw_distance = 0, position = 0;
-	uint32_t animation = 0, ignored = 0;
+	uint32_t animation = 0;
 	const struct goal_parade_record *goal_parade_record = NULL;
 
 	switch (current_object->state)
 	{
 	case 0:
-		goal_parade_record = rom_pointer(current_object->goal_parade.record);
+		goal_parade_record = host_of(current_object)->goal_parade.record;
 		animation = goal_parade_record->animation;
 		if (animation == ORCA)
 			current_object->y_offset = -0x180;
@@ -1501,11 +1490,11 @@ void goal_parade_rightward_update(void)
 		current_object->goal_parade.draw_distance = draw_distance;
 		return;
 	case 1:
-		if ((int16_t)RACE(screen->race_copy)->state.window_segment <= current_object->goal_parade.appear_position)
+		if ((int16_t)host_of(screen)->race_copy->state.window_segment <= current_object->goal_parade.appear_position)
 			return;
 		current_object->state++;
 		current_object->x_offset += current_object->goal_parade.x_speed;
-		animation_advance(0u);
+		animation_advance();
 		if (current_object->goal_parade.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x10)))
 		{
 			draw_object(0u);
@@ -1514,7 +1503,7 @@ void goal_parade_rightward_update(void)
 		current_object->state++;
 		current_object->flags &= 0xBFu;
 		current_object->x_offset -= current_object->goal_parade.x_speed;
-		animation_advance(ignored);
+		animation_advance();
 		if (current_object->goal_parade.screen_x < FROM_MIDDLE(PAST_LEFT(0x50)))
 		{
 			current_object->state--;
@@ -1524,7 +1513,7 @@ void goal_parade_rightward_update(void)
 		return;
 	case 2:
 		current_object->x_offset += current_object->goal_parade.x_speed;
-		animation_advance(0u);
+		animation_advance();
 		if (current_object->goal_parade.screen_x <= FROM_MIDDLE(PAST_RIGHT(0x10)))
 		{
 			draw_object(0u);
@@ -1533,7 +1522,7 @@ void goal_parade_rightward_update(void)
 		current_object->state++;
 		current_object->flags &= 0xBFu;
 		current_object->x_offset -= current_object->goal_parade.x_speed;
-		animation_advance(ignored);
+		animation_advance();
 		if (current_object->goal_parade.screen_x < FROM_MIDDLE(PAST_LEFT(0x50)))
 		{
 			current_object->state--;
@@ -1543,7 +1532,7 @@ void goal_parade_rightward_update(void)
 		return;
 	case 3:
 		current_object->x_offset -= current_object->goal_parade.x_speed;
-		animation_advance(ignored);
+		animation_advance();
 		if (current_object->goal_parade.screen_x < FROM_MIDDLE(PAST_LEFT(0x50)))
 		{
 			current_object->state--;
@@ -1564,7 +1553,7 @@ void sounding_scenery_update(void)
 {
 	uint8_t sound = 0;
 	uint16_t position = 0, row_length = 0;
-	uint32_t animation = 0, animation_order = 0;
+	uint32_t animation = 0;
 	const struct sounding_scenery_record *sounding_scenery_record = NULL;
 	uint8_t sound_countdown = 0;
 
@@ -1572,7 +1561,7 @@ void sounding_scenery_update(void)
 	{
 	case 0:
 		current_object->state++;
-		sounding_scenery_record = rom_pointer(current_object->sounding_scenery.record);
+		sounding_scenery_record = host_of(current_object)->sounding_scenery.record;
 		animation = sounding_scenery_record->animation;
 		current_object->palette = sounding_scenery_record->palette;
 		current_object->flags |= sounding_scenery_record->flags;
@@ -1585,7 +1574,7 @@ void sounding_scenery_update(void)
 		current_object->sounding_scenery.count = sounding_scenery_record->count;
 		current_object->sounding_scenery.sound = sounding_scenery_record->sound;
 		current_object->sounding_scenery.sound_countdown = 0x3Cu;
-		current_object->sounding_scenery.sound_entry = address_of(&sounding_scenery_record->sound);
+		host_of(current_object)->sounding_scenery.sound_entry = &sounding_scenery_record->sound;
 		animation_start(animation);
 		position = (uint16_t)current_object->position;
 		row_length = (uint16_t)(current_object->sounding_scenery.spacing * (current_object->sounding_scenery.count - 1u) + 1u);
@@ -1602,12 +1591,12 @@ void sounding_scenery_update(void)
 			sound = (uint8_t)current_object->sounding_scenery.sound;
 			request_sound(sound);
 		}
-		animation_order = animation_advance(0u);
-		road_row_draw(animation_order, 0u, &r12, &r14);
+		animation_advance();
+		road_row_draw();
 		return;
 	case 3:
-		animation_order = animation_advance(0u);
-		road_row_draw(animation_order, 0u, &r12, &r14);
+		animation_advance();
+		road_row_draw();
 		return;
 	}
 }
@@ -1619,13 +1608,13 @@ void sounding_scenery_update(void)
 void goal_parade_leftward_update(void)
 {
 	uint16_t draw_distance = 0, position = 0;
-	uint32_t animation = 0, ignored = 0;
+	uint32_t animation = 0;
 	const struct goal_parade_record *goal_parade_record = NULL;
 
 	switch (current_object->state)
 	{
 	case 0:
-		goal_parade_record = rom_pointer(current_object->goal_parade.record);
+		goal_parade_record = host_of(current_object)->goal_parade.record;
 		animation = goal_parade_record->animation;
 		if (animation == ORCA)
 			current_object->y_offset = -0x180;
@@ -1645,11 +1634,11 @@ void goal_parade_leftward_update(void)
 		current_object->goal_parade.draw_distance = draw_distance;
 		return;
 	case 1:
-		if ((int16_t)RACE(screen->race_copy)->state.window_segment <= current_object->goal_parade.appear_position)
+		if ((int16_t)host_of(screen)->race_copy->state.window_segment <= current_object->goal_parade.appear_position)
 			return;
 		current_object->state++;
 		current_object->x_offset += current_object->goal_parade.x_speed;
-		animation_advance(0u);
+		animation_advance();
 		if (current_object->goal_parade.screen_x >= FROM_MIDDLE(PAST_LEFT(0x10)))
 		{
 			draw_object(0u);
@@ -1658,7 +1647,7 @@ void goal_parade_leftward_update(void)
 		current_object->state++;
 		current_object->flags |= 0x40u;
 		current_object->x_offset -= current_object->goal_parade.x_speed;
-		animation_advance(ignored);
+		animation_advance();
 		if (current_object->goal_parade.screen_x > FROM_MIDDLE(PAST_RIGHT(0x50)))
 		{
 			current_object->state--;
@@ -1668,7 +1657,7 @@ void goal_parade_leftward_update(void)
 		return;
 	case 2:
 		current_object->x_offset += current_object->goal_parade.x_speed;
-		animation_advance(0u);
+		animation_advance();
 		if (current_object->goal_parade.screen_x >= FROM_MIDDLE(PAST_LEFT(0x10)))
 		{
 			draw_object(0u);
@@ -1677,7 +1666,7 @@ void goal_parade_leftward_update(void)
 		current_object->state++;
 		current_object->flags |= 0x40u;
 		current_object->x_offset -= current_object->goal_parade.x_speed;
-		animation_advance(ignored);
+		animation_advance();
 		if (current_object->goal_parade.screen_x > FROM_MIDDLE(PAST_RIGHT(0x50)))
 		{
 			current_object->state--;
@@ -1687,7 +1676,7 @@ void goal_parade_leftward_update(void)
 		return;
 	case 3:
 		current_object->x_offset -= current_object->goal_parade.x_speed;
-		animation_advance(ignored);
+		animation_advance();
 		if (current_object->goal_parade.screen_x > FROM_MIDDLE(PAST_RIGHT(0x50)))
 		{
 			current_object->state--;
@@ -1710,7 +1699,7 @@ void goal_parade_dragon_update(void)
 	switch (current_object->state)
 	{
 	case 0:
-		goal_parade_record = rom_pointer(current_object->goal_parade.record);
+		goal_parade_record = host_of(current_object)->goal_parade.record;
 		animation = goal_parade_record->animation;
 		current_object->palette = goal_parade_record->palette;
 		current_object->flags |= goal_parade_record->flags;
@@ -1728,7 +1717,7 @@ void goal_parade_dragon_update(void)
 		current_object->goal_parade.draw_distance = draw_distance;
 		return;
 	case 1:
-		if ((int16_t)RACE(screen->race_copy)->state.window_segment <= current_object->goal_parade.appear_position)
+		if ((int16_t)host_of(screen)->race_copy->state.window_segment <= current_object->goal_parade.appear_position)
 			return;
 		current_object->state++;
 		current_object->x_offset += current_object->goal_parade.x_speed;
@@ -1740,7 +1729,7 @@ void goal_parade_dragon_update(void)
 				random_bits = 0x44u;
 				request_sound((uint8_t)random_bits);
 			}
-			animation_advance(0u);
+			animation_advance();
 			draw_object(random_bits);
 			return;
 		}
@@ -1755,7 +1744,7 @@ void goal_parade_dragon_update(void)
 				random_bits = 0x44u;
 				request_sound((uint8_t)random_bits);
 			}
-			animation_advance(0u);
+			animation_advance();
 			draw_object(random_bits);
 			return;
 		}
@@ -1767,7 +1756,7 @@ void goal_parade_dragon_update(void)
 			random_bits = 0x44u;
 			request_sound((uint8_t)random_bits);
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(random_bits);
 		return;
 	case 2:
@@ -1780,7 +1769,7 @@ void goal_parade_dragon_update(void)
 				random_bits = 0x44u;
 				request_sound((uint8_t)random_bits);
 			}
-			animation_advance(0u);
+			animation_advance();
 			draw_object(random_bits);
 			return;
 		}
@@ -1795,7 +1784,7 @@ void goal_parade_dragon_update(void)
 				random_bits = 0x44u;
 				request_sound((uint8_t)random_bits);
 			}
-			animation_advance(0u);
+			animation_advance();
 			draw_object(random_bits);
 			return;
 		}
@@ -1807,7 +1796,7 @@ void goal_parade_dragon_update(void)
 			random_bits = 0x44u;
 			request_sound((uint8_t)random_bits);
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(random_bits);
 		return;
 	case 3:
@@ -1823,7 +1812,7 @@ void goal_parade_dragon_update(void)
 			random_bits = 0x44u;
 			request_sound((uint8_t)random_bits);
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(random_bits);
 		return;
 	}
@@ -1857,9 +1846,11 @@ void fork_branch_start_left(void)
 void fork_branch_draw(void)
 {
 	uint16_t end_position = 0, position = 0, row_y = 0, segment_position = 0, start_position = 0, window_segment = 0;
-	uint32_t branch_distance = 0, depth_layer = 0, first_sprite = 0, height_word = 0, last_scale = 0, last_x = 0, last_y = 0, layer_head = 0, offset_palette = 0, piece_scale = 0, piece_x = 0, piece_y = 0, row_span = 0, rows_done = 0, rows_left = 0, rows_to_fill = 0, segment = 0, sprite = 0;
+	uint32_t attributes = 0, branch_distance = 0, depth_layer = 0, height_word = 0, last_scale = 0, last_x = 0, last_y = 0, layer_head = 0, palette = 0, piece_scale = 0, piece_x = 0, piece_y = 0, row_span = 0, rows_done = 0, rows_left = 0, rows_to_fill = 0, screen_bit = 0, segment = 0;
 	struct depth_list *depth_list = NULL;
 	struct projected_segment *view_record = NULL;
+	struct sprite_entry *first_sprite = NULL, *sprite = NULL;
+	const struct sprite_size_step *sprite_image = NULL;
 	uint16_t distance_from_start = 0;
 
 	switch (current_object->state)
@@ -1873,7 +1864,7 @@ void fork_branch_draw(void)
 	case 1:
 		break;
 	}
-	window_segment = RACE(screen->race_copy)->state.window_segment;
+	window_segment = host_of(screen)->race_copy->state.window_segment;
 	start_position = (uint16_t)current_object->fork_branch.start_position;
 	end_position = (uint16_t)current_object->fork_branch.end_position;
 	if (end_position <= window_segment)
@@ -1882,26 +1873,24 @@ void fork_branch_draw(void)
 		current_object->flags_high = 0u;
 		return;
 	}
-	view_record = pointer_to(address_of(screen) + 0x2FF0u);
-	do
-	{
-		view_record = view_record + 1;
-	} while (view_record->scale == 0u);
+	view_record = &screen->projected_segments[0];
+	while (view_record->scale == 0u)
+		view_record++;
 	if (view_record->scale == 0u)
 		return;
-	segment_position = (uint16_t)(((address_of(view_record) & 0xFFFu) >> 4) + window_segment);
-	view_record = view_record - 1;
-	do
+	segment_position = (uint16_t)(((view_record - screen->projected_segments) & 0xFFu) + window_segment);
+	for (;; view_record++)
 	{
-		view_record = view_record + 1;
 		if (view_record->scale == 0u)
 			return;
-		segment = address_of(view_record) & 0xFFFu;
+		segment = (view_record - screen->projected_segments) * 0x10u & 0xFFFu;
 		segment = segment >> 4;
 		segment = (uint16_t)(segment + window_segment);
 		distance_from_start = segment - start_position;
 		branch_distance = distance_from_start;
-	} while ((int16_t)distance_from_start < 0 || (int16_t)view_record[1].y >= 2);
+		if ((int16_t)distance_from_start >= 0 && (int16_t)view_record[1].y < 2)
+			break;
+	}
 	last_y = (int16_t)view_record->y;
 	rows_to_fill = 0u;
 	if (start_position <= segment_position)
@@ -1912,10 +1901,10 @@ void fork_branch_draw(void)
 		last_scale = 0x1FF8u;
 	branch_distance = (uint16_t)(branch_distance << 3);
 	last_x += (uint32_t)((int32_t)(((int32_t)((cosine_table[(uint16_t)(branch_distance + 0x800u)] + 0x4000u) * 0x5186u) >> 14) * last_scale) >> 12) * current_object->fork_branch.direction;
-	fork_branch_sprite(&r12, &height_word, &r14, &offset_palette);
+	fork_branch_sprite(&sprite_image, &attributes, &height_word, &screen_bit, &palette);
 	for (;;)
 	{
-		view_record = view_record + 1;
+		view_record++;
 		if (view_record->scale == 0u)
 			break;
 		piece_y = (int16_t)view_record->y;
@@ -1926,7 +1915,7 @@ void fork_branch_draw(void)
 		piece_scale = view_record->scale;
 		if (piece_scale >= 0x1FF8u)
 			piece_scale = 0x1FF8u;
-		segment = address_of(view_record) & 0xFFFu;
+		segment = (view_record - screen->projected_segments) * 0x10u & 0xFFFu;
 		segment = segment >> 4;
 		segment = (uint16_t)(segment + window_segment);
 		if (end_position < segment)
@@ -1936,32 +1925,19 @@ void fork_branch_draw(void)
 		piece_x += (uint32_t)((int32_t)(((int32_t)((cosine_table[(uint16_t)(segment + 0x800u)] + 0x4000u) * 0x5186u) >> 14) * piece_scale) >> 12) * current_object->fork_branch.direction;
 		if ((int32_t)piece_x > FROM_MIDDLE(PAST_RIGHT(0x1E0)) || (int32_t)piece_x < FROM_MIDDLE(PAST_LEFT(0x1E0)))
 			break;
-		sprite = screen->sprite_list_last + 0x10u;
+		sprite = host_of(screen)->sprite_list_last + 1;
 		rows_left = last_y - piece_y;
 		rows_to_fill += rows_left;
 		if ((int32_t)(rows_to_fill - 1u) < 0)
 			continue;
 		if (rows_to_fill == 1u)
 		{
-			if (screen->sprite_list_limit <= sprite)
+			if (host_of(screen)->sprite_list_limit <= sprite)
 				break;
 			rows_to_fill = 0u;
-			SPRITE_WORDS(sprite + 0x3000u)[0] = 0u;
-			SPRITE_WORDS(sprite + 0x3000u)[1] = 0u;
-			SPRITE_WORDS(sprite)[0] = (uint16_t)r12;
-			SPRITE_WORDS(sprite)[1] = (uint16_t)(r12 >> 16u);
-			sprite += 4u;
-			SPRITE_WORDS(sprite)[0] = height_word;
-			sprite += 2u;
-			SPRITE_WORDS(sprite)[0] = ((last_scale * 0x370u) >> 12) | r14;
-			sprite += 2u;
-			SPRITE_WORDS(sprite)[0] = piece_y;
-			sprite += 2u;
-			SPRITE_WORDS(sprite)[0] = piece_x;
-			sprite += 2u;
-			SPRITE_WORDS(sprite)[0] = (uint16_t)offset_palette;
-			SPRITE_WORDS(sprite)[1] = (uint16_t)(offset_palette >> 16u);
-			sprite += 4u;
+			video_sprite_none(&sprite[SPRITE_HALFWAY]);
+			video_sprite(sprite, attributes, height_word, (last_scale * 0x370u) >> 12, piece_y, piece_x, sprite_image, palette, screen_bit);
+			sprite++;
 		}
 		else
 		{
@@ -1972,25 +1948,12 @@ void fork_branch_draw(void)
 			{
 				if ((int16_t)row_y < 2)
 				{
-					if (screen->sprite_list_limit <= sprite)
+					if (host_of(screen)->sprite_list_limit <= sprite)
 						return;
-					SPRITE_WORDS(sprite + 0x3000u)[0] = 0u;
-					SPRITE_WORDS(sprite + 0x3000u)[1] = 0u;
-					SPRITE_WORDS(sprite)[0] = (uint16_t)r12;
-					SPRITE_WORDS(sprite)[1] = (uint16_t)(r12 >> 16u);
-					sprite += 4u;
-					SPRITE_WORDS(sprite)[0] = height_word;
-					sprite += 2u;
-					SPRITE_WORDS(sprite)[0] = ((divide_s32(piece_scale * rows_left + last_scale * rows_done, row_span) * 0x370u) >> 12) | r14;
-					sprite += 2u;
-					SPRITE_WORDS(sprite)[0] = row_y;
+					video_sprite_none(&sprite[SPRITE_HALFWAY]);
+					video_sprite(sprite, attributes, height_word, (divide_s32(piece_scale * rows_left + last_scale * rows_done, row_span) * 0x370u) >> 12, row_y, divide_s32(piece_x * rows_left + last_x * rows_done, row_span), sprite_image, palette, screen_bit);
 					row_y++;
-					sprite += 2u;
-					SPRITE_WORDS(sprite)[0] = divide_s32(piece_x * rows_left + last_x * rows_done, row_span);
-					sprite += 2u;
-					SPRITE_WORDS(sprite)[0] = (uint16_t)offset_palette;
-					SPRITE_WORDS(sprite)[1] = (uint16_t)(offset_palette >> 16u);
-					sprite += 4u;
+					sprite++;
 				}
 				rows_left--;
 				rows_to_fill--;
@@ -2000,17 +1963,15 @@ void fork_branch_draw(void)
 		last_y = piece_y;
 		last_x = piece_x;
 		last_scale = piece_scale;
-		depth_list = pointer_to(address_of(screen) + 0x5000u + depth_layer * 4u);
+		depth_list = &screen->depth_layers[depth_layer];
 		if (depth_list->head == 0u)
-			depth_list->tail = sprite;
-		first_sprite = screen->sprite_list_last + 0x10u;
+			host_of(depth_list)->tail = sprite;
+		first_sprite = host_of(screen)->sprite_list_last + 1;
 		layer_head = depth_list->head;
-		SPRITE_WORDS(sprite)[0] = (uint16_t)layer_head;
-		SPRITE_WORDS(sprite)[1] = (uint16_t)(layer_head >> 16u);
-		SPRITE_WORDS(sprite + 0x3000u)[0] = (uint16_t)(layer_head + 0x300u);
-		SPRITE_WORDS(sprite + 0x3000u)[1] = 0u;
-		screen->sprite_list_last = sprite;
-		depth_list->head = (first_sprite >> 4) | 0x8000u;
+		video_sprite_jump(sprite, layer_head);
+		video_sprite_copy_jump(&sprite[SPRITE_HALFWAY], layer_head);
+		host_of(screen)->sprite_list_last = sprite;
+		depth_list->head = video_sprite_link(first_sprite);
 		screen->sprite_groups++;
 	}
 }
@@ -2018,22 +1979,20 @@ void fork_branch_draw(void)
 /* Builds the sprite words of the branch's road piece for fork_branch_draw: the first frame of animation
    74 (its size and place in the sprite ROM, the size steps at 0x122B74) and the palette of the stage
    being built (fork_branch_stage_palettes by screen built_stage, into sprite_palettes). */
-void fork_branch_sprite(uint32_t *p_size_and_attributes, uint32_t *p_height_word, uint32_t *p_width_bits, uint32_t *p_offset_palette)
+void fork_branch_sprite(const struct sprite_size_step **p_sprite_image, uint32_t *p_attributes, uint32_t *p_height_word, uint32_t *p_screen_bit, uint32_t *p_palette)
 {
-	uint16_t height_word = 0, piece_attributes = 0, rom_offset = 0;
-	uint32_t width_bits = 0;
+	uint16_t height_word = 0, piece_attributes = 0, screen_bit = 0;
 	const struct sprite_frame *frames = NULL;
 	const struct sprite_size_step *size_step = NULL;
 
-	frames = rom_pointer(SPRITE_ANIMATION(fork_branch_piece_animation[0])->frames[0]);
-	piece_attributes = frames->piece_words[0];
-	size_step = rom_pointer(sprite_size_steps_ADDRESS + frames->piece_words[1] * 4u);
-	*p_size_and_attributes = ((uint32_t)size_step->source_size << 16) | piece_attributes;
-	rom_offset = size_step->rom_offset;
-	height_word = 1u | size_step->height_bits;
-	width_bits = size_step->width_bits;
-	width_bits = width_bits | screen->sprite_screen_bit;
-	*p_offset_palette = ((uint32_t)SPRITE_PALETTE_WORDS(sprite_palettes[fork_branch_stage_palettes[screen->built_stage]])[0] << 16) | rom_offset;
+	frames = fork_branch_piece_animation[0]->frames[0];
+	piece_attributes = frames->pieces[0].attributes;
+	size_step = &sprite_size_steps[frames->pieces[0].sprite / 3u];
+	*p_sprite_image = size_step;
+	*p_attributes = piece_attributes;
+	height_word = 1u;
+	screen_bit = screen->sprite_screen_bit;
+	*p_palette = sprite_palettes[fork_branch_stage_palettes[screen->built_stage]][0];
 	*p_height_word = (*p_height_word & 0xFFFF0000u) | height_word;
-	*p_width_bits = width_bits;
+	*p_screen_bit = screen_bit;
 }

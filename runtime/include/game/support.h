@@ -5,7 +5,7 @@
  *                 and searches, and the screen's edges
  *    Version:     0.1.0
  *    Created:     11-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    18-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -22,10 +22,12 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "devices/layer.h"
 #include "game/assets.h"
 #include "s32/bus.h"
 #include "s32/machine.h"
 #include "s32/program.h"
+#include "video/layer.h"
 #include "v60/arith.h"
 
 #ifdef __cplusplus
@@ -42,15 +44,24 @@ extern "C" {
    reaches it, and the board's memories as s32/machine.h says. */
 struct game;
 extern struct game *game;
-/* the game's variables the code reaches only by name, in the host's memory (ram.h's struct world): cleared
-   with the work RAM, put into it at their places for the state's hash and the routines that reach memory by
-   its address (world_project), and taken back (world_unproject) */
+/* the game's variables the code reaches only by name, and the host parts of its records, in the host's memory
+   (ram.h's struct world): cleared with the work RAM; the state's hash reads them there */
+struct world;
+extern struct world *world;
 void world_clear(void);
-void world_project(void);
-void world_unproject(void);
-/* (runtime/src/game.c) while code reaches memory by its address: the variables in the work RAM */
-void world_ram_begin(void);
-void world_ram_end(void);
+/* struct world for the state's hash (runtime/src/game.c, written by tools/decompile.py beside struct world): its
+   variables by value (each one's place, the width of one value and how many), and from world_links_start to its
+   end the host parts, pointer-sized slots of links (and the few values of the host's own records) */
+struct world_value
+{
+	uint32_t place;
+	uint8_t width;
+	uint16_t count;
+};
+extern const struct world_value world_values[];
+extern const size_t world_values_count;
+extern const size_t world_links_start;
+extern const size_t world_size;
 /* Functions that stop the game: the C compiler knows they do not come back */
 #if defined(_MSC_VER)
 #define GAME_NORETURN __declspec(noreturn)
@@ -74,10 +85,6 @@ typedef uint16_t unaligned_uint16;
 typedef int32_t unaligned_int32;
 typedef uint32_t unaligned_uint32;
 #endif
-
-/* A game function the board puts its own in place of (runtime/replaced.txt): tools/decompile.py writes
-   its definition as BOARD_ORIGINAL(name), which keeps the original as original_name */
-#define BOARD_ORIGINAL(name) original_##name
 
 /* A game function the console build (console/, ORUNNERS_CONSOLE) puts its own in place of
    (console/replaced.txt): tools/decompile.py writes its definition as CONSOLE_ORIGINAL(name), which is
@@ -111,6 +118,22 @@ void *pointer_to(uint32_t address);
    the program's data at a ROM address, read in place */
 const void *rom_pointer(uint32_t address);
 
+/* The same, or none where the address is no place of the program's data: a value that is no link into it
+   (the pattern the test mode's memory test writes over a record's link) */
+const void *rom_pointer_if_any(uint32_t address);
+
+/* The place of the program's data or of the game's state at an address, or none where it is no place of
+   either: a link that may lead to both (a queue's, whose bytes may hold a value that is no link) */
+const void *place_if_any(uint32_t address);
+
+/* A record of a table of the program's data a number of bytes into it that is not whole records: the
+   original's index counts in pieces of a record (a piece's sprite counts the size steps' records of 12 bytes
+   in fours, a place's number the place texts' records of 6 in twos) */
+static inline const void *record_at(const void *table, uint32_t bytes)
+{
+	return (const uint8_t *)table + bytes;
+}
+
 static inline uint32_t address_of(const void *pointer)
 {
 	const uintptr_t offset = (uintptr_t)pointer - (uintptr_t)game;
@@ -139,6 +162,22 @@ GAME_NORETURN void data_outside(uint32_t address);
    the one being put together in the work RAM, or 0x100000 when there are none). A structure of the
    board's anywhere else stops the program */
 GAME_NORETURN void board_outside(uint32_t address);
+/* the stop for a place no device has (devices/layer.h, runtime/src/devices.c) */
+GAME_NORETURN void device_outside(uint32_t place);
+
+/* (the sound's memory the game keeps its bookkeeping in: ram.h, runtime/src/layer_memories.c) */
+struct shared_ram;
+extern struct shared_ram *shared;
+struct link_ram;
+extern struct link_ram *link;
+
+/* the stop for a place no host part is for (world.c's accessors and clears, memory.HOST_FILES): it tells the place
+   by the game's state, as an offset into struct game, or by its pointer where it is outside it */
+GAME_NORETURN void host_outside(const void *place);
+
+/* host_clear's stop (the generated C's, memory.HOST_WRITES): a clear of the state's bytes that covers a variable
+   or a host part's member of struct world's in part, which the C has no way to clear */
+GAME_NORETURN void host_cleared_in_part(const void *place);
 
 static inline uint8_t *board(uint32_t address)
 {
@@ -150,11 +189,11 @@ static inline uint8_t *board(uint32_t address)
 	case 0x2:
 		return ram(address);
 	case 0x3:
-		return &s32_board.video_ram[address & (S32_VIDEO_RAM_SIZE - 1)];
+		return &video_layer.video_ram[address & (S32_VIDEO_RAM_SIZE - 1)];    /* (the video layer's: video/layer.h) */
 	case 0x4:
-		return &s32_board.sprite_ram[address & (S32_SPRITE_RAM_SIZE - 1)];
+		return &video_layer.sprite_ram[address & (S32_SPRITE_RAM_SIZE - 1)];
 	case 0x7:
-		return &s32_board.shared_ram[address & (S32_SHARED_RAM_SIZE - 1)];
+		return &((uint8_t *)shared)[address & (S32_SHARED_RAM_SIZE - 1)];
 	default:
 		board_outside(address);
 	}
@@ -169,6 +208,33 @@ static inline uint8_t *board_byte(uint32_t address)
 	return board(memory == 0x3 || memory == 0x4 ? address ^ S32_BYTE_LANE : address);
 }
 
+#ifdef S32_MEMORY_CENSUS
+/* (the census, s32/bus.h: each place of the board's memories the code works out, counted by its file and line as a
+   "place", its bits 0: read or written, the census does not tell) */
+static inline uint8_t *board_at(uint32_t address, const char *file, int line)
+{
+	s32_memory_census(address, 0, 2, file, line);
+	return board(address);
+}
+
+static inline uint8_t *board_byte_at(uint32_t address, const char *file, int line)
+{
+	s32_memory_census(address, 0, 2, file, line);
+	return board_byte(address);
+}
+
+#define board(address) board_at((address), __FILE__, __LINE__)
+#define board_byte(address) board_byte_at((address), __FILE__, __LINE__)
+#endif
+
+/* A 16-bit word of the video RAM or the sprite RAM as its two bytes, the V70's even one and its odd one, in the
+   order the host keeps them (S32_BYTE_LANE): how ram.h's areas of those memories lay out a variable of a byte */
+#if S32_BYTE_LANE
+#define BYTE_LANES(even, odd) odd even
+#else
+#define BYTE_LANES(even, odd) even odd
+#endif
+
 /* the board's variables in those memories (the "io" lines of symbols.txt there): lvalues, as the work RAM's */
 #define BOARD8(address)   (*(uint8_t *)board_byte(address))
 #define BOARD16(address)  (*(uint16_t *)board(address))
@@ -176,15 +242,6 @@ static inline uint8_t *board_byte(uint32_t address)
 #define BOARD8S(address)  (*(int8_t *)board_byte(address))
 #define BOARD16S(address) (*(int16_t *)board(address))
 #define BOARD32S(address) (*(int32_t *)board(address))
-
-/* A register of a device of the board (the I/O chips, the interrupt controller, the link board, the
-   palettes and mixers...), by its name: the bus hands it the read or the write */
-#define io_read8(address)          mem_read8(address)
-#define io_read16(address)         mem_read16(address)
-#define io_read32(address)         mem_read32(address)
-#define io_write8(address, data)   mem_write8(address, data)
-#define io_write16(address, data)  mem_write16(address, data)
-#define io_write32(address, data)  mem_write32(address, data)
 
 #define DATA8(address)  (*(const uint8_t *)data_at(address))
 #define DATA16(address) (*(const uint16_t *)data_at(address))
@@ -201,6 +258,8 @@ static inline uint8_t *board_byte(uint32_t address)
 /* The game links its objects by the low halfword of their addresses: the object 'link' names, in the
    page of work RAM 'base' points into */
 #define LINKED(base, link) (((base) & 0xFFFF0000u) | (link))
+/* the other way: the link the game keeps of the record 'p' points at, the low halfword of its address (0 for none) */
+#define LOW_LINK(p) ((uint16_t)address_of(p))
 /* a place 'offset' bytes on from 'base' in its 64 KB page: the original adds them in 16 bits, which wrap
    there (the ring of the road's segments at screen + 0x2000u) */
 #define PAGE_ADD(base, offset) (((base) & 0xFFFF0000u) | (uint16_t)((base) + (offset)))
@@ -208,13 +267,40 @@ static inline uint8_t *board_byte(uint32_t address)
 /* A place in the 256-byte page 'base' points into, 'low' bytes from its start (another port of the I/O chip
    'base' points at) */
 #define IN_PAGE(base, low) (((base) & ~0xFFu) | (low))
+/* the value of an array of the board's areas (video->text_layer) that the low halfword 'link' of its address
+   names in the array's 64 KB page: the links into the array the program's data keep */
+#define ARRAY_LINK(array, link) \
+	(&(array)[(uint16_t)((uint16_t)(link) - (uint16_t)address_of(array)) / sizeof *(array)])
+/* the other way: the low halfword of the address of the value 'p' points at in an array of the board's areas, the
+   link the program's data keep for it (ARRAY_LINK(array, LINK_OF(array, p)) == p) */
+#define LINK_OF(array, p) \
+	((uint16_t)(address_of(array) + (uint32_t)((p) - (array)) * sizeof *(array)))
 
 /* the board's memories (addresses the code computes into them) */
 #define WORK_RAM          0x200000u
 #define PLAYER_BLOCK(number) (0x208400u + ((number) - 1u) * 0x200u)    /* players 1-3: struct player */
 #define VIDEO_RAM         0x300000u
 #define TEXT_LAYER        0x31F000u    /* the text layer: 64 x 32 cells of a halfword (MAME segas32_v) */
-#define TEXT_CELL(column, row) (TEXT_LAYER + ((row) * 64u + (column)) * 2u)
+/* a cell of the text layer by its column and row, its number in video->text_layer (64 a row) */
+#define TEXT_CELL(column, row) ((row) * 64u + (column))
+/* a word of the sprite RAM by its entry (16 bytes, 8 words a sprite: MAME segas32_v), its number in sprites->words */
+#define SPRITE_WORD(entry, word) ((entry) * 8u + (word))
+/* the sprite RAM's entries the program names: entries 2 and 3 jump to screen 1's and screen 2's lists; each screen
+   has two list buffers, the frames take them in turn, each with its halfway copy 0x300 entries on */
+enum sprite_entry_number    /* (its numbers; struct sprite_entry, ram.h, is an entry itself) */
+{
+	SPRITE_SCREEN_1_JUMP = 2,
+	SPRITE_SCREEN_2_JUMP = 3,
+	SPRITE_LIST_1_A = 0x400,
+	SPRITE_LIST_1_A_HALFWAY = 0x700,
+	SPRITE_LIST_1_B = 0xA00,
+	SPRITE_LIST_1_B_HALFWAY = 0xD00,
+	SPRITE_LIST_2_A = 0x1400,
+	SPRITE_LIST_2_A_HALFWAY = 0x1700,
+	SPRITE_LIST_2_B = 0x1A00,
+	SPRITE_LIST_2_B_HALFWAY = 0x1D00,
+	SPRITE_HALFWAY = 0x300    /* how far on a list's halfway copy is: an entry's copy is this many entries on */
+};
 #define SPRITE_RAM        0x400000u
 #define SPRITE_CONTROL    0x500000u
 #define PALETTE_RAM       0x600000u
@@ -279,13 +365,16 @@ static inline uint32_t rotate_with_carry_by(uint32_t value, uint32_t count, uint
 }
 static inline uint32_t byte_swap32(uint32_t value) { return v60_byte_swap(value); }
 
-/* LDPR: the privileged registers (the system base register says where the interrupt vectors are) */
+/* LDPR: the privileged registers, and the one that says where the interrupts' handlers are (the system base
+   register): the table of them, by vector, as functions' numbers (enum game_function). An interrupt's vector is
+   0x40 + the byte that its controller gives, so the table has 0x140 */
 void load_privileged(uint32_t number, uint32_t value);
+void set_interrupt_table(const uint32_t *handlers);
 
-/* The frame loop: while the program waits for a frame (polling 'frame_ready', which an interrupt sets), the
-   board runs its next event; then the program takes the interrupts that event raised; when the wait is
-   over, a frame is done */
-void frame_wait(uint32_t frame_ready);
+/* The frame loop: while the program waits for a frame (polling the byte of the state 'frame_ready', which an
+   interrupt sets), the board runs its next event; then the program takes the interrupts that event raised; when
+   the wait is over, a frame is done */
+void frame_wait(const uint8_t *frame_ready);
 void take_interrupts(void);
 void frame_end(void);
 
@@ -293,6 +382,10 @@ void frame_end(void);
    when the handler is done, as the V70 returns into it. Each task keeps its own copy of the registers the
    whole program shares (game_context, written by tools/decompile.py) */
 void swap_tasks(void);
+/* The task the swap takes up next at a frame of its own (a new one: boot's second task, again after the test mode)
+   runs 'start', which tools/decompile.py writes from the task's first frame (memory.TASK_START_FRAMES: the registers
+   the whole program shares, then the task's function), with the interrupts on as that frame has them */
+void task_start(void (*start)(void));
 typedef struct
 {
 	void *variable;     /* the C's global for it */
@@ -311,30 +404,19 @@ static inline void halt(void)
 {
 }
 
-/* Calls through addresses the program keeps in memory (object handlers, interrupt hooks) */
-typedef struct game_code_entry
-{
-	uint32_t address;
-	void (*function)(void);
-} game_code_entry;
-
-extern const game_code_entry game_code[];      /* sorted by address; written by tools/decompile.py */
-extern const size_t game_code_count;
 void game_entry(void);                          /* the code at the reset vector */
 
-void call_code(uint32_t address);
-/* ... and through slots that hold a function's number (a game with memory.CODE_FIELDS): game_functions[number],
-   0 and past the table refused */
+/* Calls through slots of the state that hold a function's number (object handlers, interrupt hooks):
+   game_functions[number], 0 and past the table refused */
 extern void (*const game_functions[])(void);    /* written by tools/decompile.py (table.c) */
 extern const size_t game_function_count;
 void call_function(uint32_t number);
-GAME_NORETURN void unknown_code(uint32_t address);    /* a jump or call to an address no code was found at */
-/* Code the program does not have, at addresses a port's console build gives its own (its objects' handlers):
-   call_code runs it there, true once run; NULL elsewhere */
-extern bool (*call_code_elsewhere)(uint32_t address);
+/* Code the program does not have, a port's console build's own (its objects' handlers, by numbers past the
+   functions' table): call_function runs it there, true once run; NULL elsewhere */
+extern bool (*call_code_elsewhere)(uint32_t number);
 /* Data the program does not have, at addresses a port's console build gives its own (its courses and road
-   object streams): data_at and rom_pointer read it there, the place's bytes or NULL; NULL elsewhere. And the
-   address back of a pointer into it (address_of): 0 where the pointer is not into it */
+   object streams): rom_pointer reads it there, the place's bytes or NULL; NULL elsewhere. And the address
+   back of a pointer into it (address_of): 0 where the pointer is not into it */
 extern const uint8_t *(*data_elsewhere)(uint32_t address);
 extern uint32_t (*address_elsewhere)(const void *pointer);
 /* the default of a switch on a jump table's index: the original checks nothing, and an index past the table
@@ -354,14 +436,35 @@ void move_string(uint32_t source, uint32_t source_length, uint32_t dest, uint32_
                  uint32_t fill_rest, uint32_t downward, uint32_t fill, uint32_t *dest_end, uint32_t *source_end);
 
 /* the string moves the game makes most, when nothing reads the end addresses: 'count' elements copied
-   from the first one up, or from the last one down (MOVCD), and 'count' elements set to 'value' */
+   from the first one up, or from the last one down (MOVCD), and 'count' elements set to 'value' (which give the
+   address past the last one) */
 void move_bytes(uint32_t dest, uint32_t source, uint32_t count);
 void move_halfwords(uint32_t dest, uint32_t source, uint32_t count);
 void move_bytes_backward(uint32_t dest, uint32_t source, uint32_t count);
 void move_halfwords_backward(uint32_t dest, uint32_t source, uint32_t count);
-void set_bytes(uint32_t dest, uint32_t count, uint32_t value);
-void set_halfwords(uint32_t dest, uint32_t count, uint32_t value);
+uint32_t set_bytes(uint32_t dest, uint32_t count, uint32_t value);
+uint32_t set_halfwords(uint32_t dest, uint32_t count, uint32_t value);
+/* 'count' values of an array of the board's areas set to 'value' from 'values' up (set_halfwords where the C keeps
+   a pointer into the array) */
+void fill_halfwords(uint16_t *values, uint32_t count, uint32_t value);
 
+/* The string moves out of the program's data: 'count' values of a table of it, each one written whole where the
+   original's bytes of it go. In the work RAM and the RAM the sound program shares it lies in the host's order, as
+   the C keeps a value of its width there; into the board's other memories and its devices it goes through the bus.
+   From the first value up (copy_table gives the address past the last one), or from the last one down */
+uint32_t copy_table_bytes(uint32_t dest, const uint8_t *table, uint32_t count);
+uint32_t copy_table_halfwords(uint32_t dest, const uint16_t *table, uint32_t count);
+uint32_t copy_table_signed_halfwords(uint32_t dest, const int16_t *table, uint32_t count);
+uint32_t copy_table_words(uint32_t dest, const uint32_t *table, uint32_t count);
+void copy_table_backward(uint32_t dest, const uint16_t *table, uint32_t count);
+#define copy_table(dest, table, count) _Generic((table), \
+	const uint8_t *: copy_table_bytes, \
+	const uint16_t *: copy_table_halfwords, \
+	const int16_t *: copy_table_signed_halfwords, \
+	const uint32_t *: copy_table_words)((dest), (table), (count))
+/* copy_table into an array of bytes of a memory the board reaches on the low lane of its halfwords (the link
+   board's): each of the table's 'count' halfwords as the bus writes it, its low byte one byte of the array */
+void copy_table_low_bytes(uint8_t *values, const void *table, uint32_t count);
 /* MOVBSD / MOVBSU: bit strings, the offsets already split into byte address and bit */
 void move_bits_down(uint32_t source, uint32_t source_offset, uint32_t dest, uint32_t dest_offset, uint32_t length,
                     uint32_t *dest_end, uint32_t *source_end);

@@ -3,7 +3,7 @@
  *    Description: the sound requests to the sound program: sounds, the engine and tyre noise, the music's fade
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -21,9 +21,8 @@ void start_sound_program(void)
 	screen->sound_queue_write = 1u;
 	screen->sound_queue[0] = 0u;
 	screen->sound_queue[1] = 0u;
-	io_write8(IO_1_CNT, 6u);
+	device_write8(IO_1_CNT, 6u);
 	screen->sound_start_cleared = 0u;
-	SOUND_PROGRAM_HOLD = 0u;
 }
 
 /* Requests sound R0 for the screen (queue_sound), except while the screen's demo_flags bit 8 is set,
@@ -102,19 +101,19 @@ void player_car_start_engine_sound(void)
 
 	if ((screen->demo_flags & 0x100u) != 0u && game->eeprom.settings.advertise_sound == 0u)
 	{
-		sound_page = (uint32_t)screen->index << 8;
-		SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_revs = 0u;
-		SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_requests |= 0x20u;
+		sound_page = screen->index;
+		sound_screens[sound_page].engine_revs = 0u;
+		sound_screens[sound_page].engine_requests |= 0x20u;
 		return;
 	}
-	sound_page = (uint32_t)screen->index << 8;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_sample = car_model_engine_samples[player_car->model];
+	sound_page = screen->index;
+	sound_screens[sound_page].engine_sample = car_model_engine_samples[player_car->model];
 	loudness = 0x10u;
 	if (player_car->transmission != 0u)
 		loudness = 0x30u;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_loudness = loudness;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_revs = 1u;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_requests = 0xA0u;
+	sound_screens[sound_page].engine_loudness = loudness;
+	sound_screens[sound_page].engine_revs = 1u;
+	sound_screens[sound_page].engine_requests = 0xA0u;
 }
 
 /* Sets the engine's pitch from the revs (car revs) each frame, or silences it in the demo without sound. */
@@ -124,14 +123,14 @@ void player_car_engine_sound(void)
 
 	if ((screen->demo_flags & 0x100u) == 0u || game->eeprom.settings.advertise_sound != 0u)
 	{
-		sound_page = (uint32_t)screen->index << 8;
-		SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_revs = player_car->revs >> 8;
-		SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_requests = 0x20u;
+		sound_page = screen->index;
+		sound_screens[sound_page].engine_revs = player_car->revs >> 8;
+		sound_screens[sound_page].engine_requests = 0x20u;
 		return;
 	}
-	sound_page = (uint32_t)screen->index << 8;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_revs = 0u;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_requests |= 0x20u;
+	sound_page = screen->index;
+	sound_screens[sound_page].engine_revs = 0u;
+	sound_screens[sound_page].engine_requests |= 0x20u;
 }
 
 /* set_tyre_noise, unless the car is off the road (car off_road), where the off-road noise plays. Used by
@@ -155,12 +154,12 @@ void set_tyre_noise(uint8_t tyre_noise)
 
 	if ((screen->demo_flags & 0x100u) == 0u || game->eeprom.settings.advertise_sound != 0u)
 	{
-		SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS)[screen->index].tyre_noise = tyre_noise;
+		sound_screens[screen->index].tyre_noise = tyre_noise;
 		return;
 	}
-	sound_page = (uint32_t)screen->index << 8;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_revs = 0u;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_requests |= 0x20u;
+	sound_page = screen->index;
+	sound_screens[sound_page].engine_revs = 0u;
+	sound_screens[sound_page].engine_requests |= 0x20u;
 }
 
 /* Fades out the screen's music with 20 (fade_out_music_at): a step every 4 x (20 + 1) of the sound
@@ -176,24 +175,24 @@ void fade_out_music(void)
 /* Fades out the screen's music: R0 into byte 18 of the screen's first track in the shared sound RAM
    (700918 for screen 1, 701118 for screen 2; music_fade_addresses), which has the sound program lower
    the music's volume, from its last CC 10, by one every 4 x (R0 + 1) of its ticks; at 0 it stops the
-   music's player and its MultiPCM voices (CC 50 7E). 20 from fade_out_music, 3F and 7F from
+   music's player and its sampled voices (CC 50 7E). 20 from fade_out_music, 3F and 7F from
    car_radio_update, 7F from goal_update. */
 void fade_out_music_at(uint8_t fade_delay)
 {
-	MUSIC_FADE_DELAYS(music_fade_addresses[screen->index])[0] = fade_delay;
+	sound_screens[screen->index].music_fade = fade_delay;
 }
 
 /* Sends sound command 1F straight to the screen's request byte in the shared sound RAM (700700 + 100 *
    screen, without going through the ring of requests) and mutes the car's engine (710 = 0, 712 bit 5, as
    set_tyre_noise does in the silent demo). As the game modes start. Command 1F plays song 03, then FF:
-   song 03 sends CC 50 7F on channel E, which stops every MultiPCM voice of the screen, and FF clears the
+   song 03 sends CC 50 7F on channel E, which stops every sampled voice of the screen, and FF clears the
    screen's eight sequence players (music and effects); FM notes go on. */
 void reset_screen_sound(void)
 {
 	uint32_t sound_page = 0;
 
-	sound_page = (uint32_t)screen->index << 8;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->command = 0x1Fu;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_revs = 0u;
-	SCREEN_SOUND_PAGE(SOUND_COMMAND_1_ADDRESS + sound_page)->engine_requests |= 0x20u;
+	sound_page = screen->index;
+	sound_screens[sound_page].command = 0x1Fu;
+	sound_screens[sound_page].engine_revs = 0u;
+	sound_screens[sound_page].engine_requests |= 0x20u;
 }

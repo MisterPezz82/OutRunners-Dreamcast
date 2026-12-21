@@ -13,8 +13,5 @@ __pycache__/
 .claude/scheduled_tasks.lock
 CLAUDE.md
 
-# Dreamcast local build products
-/ports/dreamcast/build/
-/ports/dreamcast/*.elf
-/ports/dreamcast/*.map
-/ports/dreamcast/*.bin
+# The posts of each release (Reddit, Patreon, Twitter) and their screenshots, a folder by the posting date: local
+post/

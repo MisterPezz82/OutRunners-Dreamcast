@@ -2,10 +2,10 @@
  *    Name:        presentation.c
  *    Description: the console's SEGA presentation, before the title at power-on: the title's SEGA large on
  *                 black, its letters dark until cars race across them and light them up, the engine
- *                 starting, then the game's own voice of SEGA's
+ *                 starting, then the game's own voice of SEGA's; after it the ChevimanPorts splash
  *    Version:     0.1.0
  *    Created:     29-10-2026
- *    Modified:    29-10-2026
+ *    Modified:    16-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -17,6 +17,9 @@
  *    after the rectangle's. The engine is sound 21, the one the game plays as a game starts (the ignition key turned);
  *    the voice is the test mode's sound 107 (sound 58 of sound set A, which the sound program is put on for it
  *    and back on its own, set 0, after it).
+ *    The splash is sunset-port's (chevimanports.bmp, splash.c), faded in and out once the SEGA has faded, as TMNT's
+ *    port has it after its Konami presentation (Sebas, 16-12-2026); the screen stays black and the port draws it
+ *    over. START or OK cuts it short, and one that cut the presentation short leaves it out.
  */
 #include "console.h"
 #include "console_internal.h"
@@ -51,6 +54,8 @@
 #define AT_VOICE            66         /* every letter lit, the engine's roar over */
 #define AT_FADE_OUT         140
 #define AT_END              156
+#define SPLASH_FADE         10         /* the splash's frames fading in, and out (a third of a second) */
+#define SPLASH_HOLD         60         /* ... and whole between (two seconds) */
 
 static const int car_rows[CARS] = { LOGO_Y - 32, LOGO_Y - 18, LOGO_Y - 4 };
 
@@ -58,6 +63,8 @@ static struct
 {
 	int frame;
 	bool done;
+	bool skipped;          /* START or OK during the presentation: no splash after it */
+	int splash_frame;      /* the splash's frame, from 1 while it is up (0: not up) */
 	int lit_to;            /* the logo is lit left of here: the leading car's place */
 } scene;
 
@@ -143,6 +150,18 @@ bool console_presentation_frame(uint32_t pressed)
 {
 	if (scene.done)
 		return false;
+	if (scene.splash_frame > 0)
+	{
+		if (pressed & (ACTION_BIT(ACTION_START) | ACTION_BIT(ACTION_ACCEPT))
+			|| scene.splash_frame >= 2 * SPLASH_FADE + SPLASH_HOLD)
+		{
+			scene.splash_frame = 0;
+			scene.done = true;
+			return false;
+		}
+		scene.splash_frame++;
+		return true;
+	}
 	if (scene.frame == 0)
 	{
 		/* as the title clears its screen, with its palettes (the SEGA's and the cars'), from black */
@@ -158,8 +177,12 @@ bool console_presentation_frame(uint32_t pressed)
 		for (uint8_t car = 0; car < CARS; car++)
 			start(CONSOLE_CODE_PRESENTATION_CAR, car);
 	}
-	if (pressed & (ACTION_BIT(ACTION_START) | ACTION_BIT(ACTION_ACCEPT)) && scene.frame < AT_FADE_OUT)
-		scene.frame = AT_FADE_OUT;    /* (skipped: the fade out at once) */
+	if (pressed & (ACTION_BIT(ACTION_START) | ACTION_BIT(ACTION_ACCEPT)))
+	{
+		if (scene.frame < AT_FADE_OUT)
+			scene.frame = AT_FADE_OUT;    /* (skipped: the fade out at once) */
+		scene.skipped = true;             /* (and no splash) */
+	}
 	if (scene.frame == AT_ENGINE)
 		queue_sound(ENGINE_SOUND);
 	if (scene.frame == AT_VOICE)
@@ -175,10 +198,27 @@ bool console_presentation_frame(uint32_t pressed)
 	}
 	if (++scene.frame >= AT_END && (screen->flags & 1u) == 0u)
 	{
-		scene.done = true;
 		queue_sound(FIRST_SET);    /* (the game's sounds from set 0, as at power-on) */
 		clear_objects();
-		return false;
+		if (scene.skipped)
+		{
+			scene.done = true;
+			return false;
+		}
+		scene.splash_frame = 1;    /* (the screen black, the splash over it) */
 	}
 	return true;
+}
+
+int presentation_splash_brightness(void)
+{
+	const int frame = scene.splash_frame;
+
+	if (frame <= 0)
+		return -1;
+	if (frame < SPLASH_FADE)
+		return 256 * frame / SPLASH_FADE;
+	if (frame > SPLASH_FADE + SPLASH_HOLD)
+		return 256 * (2 * SPLASH_FADE + SPLASH_HOLD - frame) / SPLASH_FADE;
+	return 256;
 }

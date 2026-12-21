@@ -3,7 +3,7 @@
  *    Description: the machine's main program: the boot and its checks, the second task, the frame wait, the start of a game, a screen and the board, the reset
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -27,33 +27,33 @@ void boot(void)
 	uint32_t psw_image = 0;
 	uint32_t psw = 0;
 
-	load_privileged(5u, vector_table_ADDRESS);
-	source = rom_pointer(0xA4u);
-	destination = 0xE00000u;
+	set_interrupt_table(vector_table);
+	source = boot_e00000_bytes;
+	destination = DEVICE_PLACE(UNMAPPED_E00000, 0u);
 	pair_count = 8u;
 	do
 	{
-		mem_write8(destination, source[0]);
+		device_write8_at(destination, source[0]);
 		source++;
 		destination++;
-		mem_write8(destination, source[0]);
+		device_write8_at(destination, source[0]);
 		pair_count--;
 		source++;
 		destination++;
 	} while (pair_count != 0u);
-	mem_write8(0xE80000u, boot_e80000_bytes[0]);
-	mem_write8(0xE80001u, boot_e80000_bytes[1]);
-	mem_write8(0xE80002u, boot_e80000_bytes[2]);
-	mem_write8(0xE80003u, boot_e80000_bytes[3]);
-	destination = INTERRUPT_CONTROL;
+	device_write8_at(DEVICE_PLACE(UNMAPPED_E80000, 0u), boot_e80000_bytes[0]);
+	device_write8_at(DEVICE_PLACE(UNMAPPED_E80000, 1u), boot_e80000_bytes[1]);
+	device_write8_at(DEVICE_PLACE(UNMAPPED_E80000, 2u), boot_e80000_bytes[2]);
+	device_write8_at(DEVICE_PLACE(UNMAPPED_E80000, 3u), boot_e80000_bytes[3]);
+	destination = DEVICE_PLACE(INTERRUPT_CONTROLLER, 0u);
 	pair_count = 6u;
 	source = boot_interrupt_control_bytes;
 	do
 	{
-		io_write8(destination, source[0]);
+		device_write8_at(destination, source[0]);
 		source++;
 		destination++;
-		io_write8(destination, source[0]);
+		device_write8_at(destination, source[0]);
 		pair_count--;
 		source++;
 		destination++;
@@ -61,60 +61,19 @@ void boot(void)
 	psw_image = 0u;
 	psw = psw_image;
 	psw_write(psw);
-	load_privileged(2u, 0x210000u);
-	load_privileged(3u, 0x210000u);
-	load_privileged(4u, 0x210000u);
 	delay_count = 0x10000u;
 	do
 	{
 		delay_count--;
 	} while (delay_count != 0u);
-	fill = 0u;
-	fill_high = 0u;
-	block_count = 0x20u;
-	clear_address = pointer_to(address_of(&game->isdn_races[0]));
-	do
-	{
-		clear_address[0] = fill;
-		clear_address[1] = fill_high;
-		clear_address += 2;
-		clear_address[0] = fill;
-		clear_address[1] = fill_high;
-		clear_address += 2;
-		clear_address[0] = fill;
-		clear_address[1] = fill_high;
-		clear_address += 2;
-		clear_address[0] = fill;
-		clear_address[1] = fill_high;
-		clear_address += 2;
-		block_count--;
-	} while (block_count != 0u);
-	io_write32(LINK_BOARD_ON, 0u);
+	memset(game->isdn_races, 0, sizeof game->isdn_races);
+	device_write32(LINK_BOARD_ON, 0u);
 	link_off_delay = BOARD_OFF_LOOPS;
 	do
 	{
 		link_off_delay--;
 	} while (link_off_delay != 0u);
-	fill = 0u;
-	fill_high = 0u;
-	clear_address = pointer_to(0x21F000u);
-	block_count = 0x80u;
-	do
-	{
-		clear_address[0] = fill;
-		clear_address[1] = fill_high;
-		clear_address += 2;
-		clear_address[0] = fill;
-		clear_address[1] = fill_high;
-		clear_address += 2;
-		clear_address[0] = fill;
-		clear_address[1] = fill_high;
-		clear_address += 2;
-		clear_address[0] = fill;
-		clear_address[1] = fill_high;
-		clear_address += 2;
-		block_count--;
-	} while (block_count != 0u);
+	memset(game->stacks, 0, sizeof game->stacks);
 	init_io_chips();
 	fill = 0u;
 	fill_high = 0u;
@@ -136,14 +95,13 @@ void boot(void)
 		clear_address += 2;
 		block_count--;
 	} while (block_count != 0u);
-	move_halfwords(WORK_RAM + 0x1FF84u, second_task_start_frame_ADDRESS, 0x3Eu);
+	host_clear_to(&game->waiting_task_frame, clear_address);
+	task_start(second_task_start);
 	player_car = &game->screen_2.car;
-	game->waiting_task_frame = 0x21FF84u;
-	world->waiting_task_stack = 0x21F800u;
 	initialise_game();
 	lcd_start();
-	io_write8(IRQ_ACKNOWLEDGE, 0u);
-	io_write8(IRQ_D00005, 0u);
+	device_write8(IRQ_ACKNOWLEDGE, 0u);
+	device_write8(IRQ_REGISTER_5, 0u);
 	interrupts_on();
 	network_check();
 	second_task(1u);
@@ -153,9 +111,9 @@ void boot(void)
    register that starts at DEBDEB00, each byte entering its low byte, with eight more shifts after the
    last. Used for the EEPROM's settings (load_settings, eeprom_write_settings) and the program's
    signature (signature_checksum). */
-uint16_t crc16(uint32_t bytes, uint32_t byte_count)
+uint16_t crc16(const void *data, uint32_t byte_count)
 {
-	world_ram_begin();
+	const uint8_t *bytes = data;
 	uint32_t carry = 0;
 	uint32_t bit_count = 0, crc = 0, polynomial = 0;
 
@@ -163,7 +121,7 @@ uint16_t crc16(uint32_t bytes, uint32_t byte_count)
 	crc = 0xDEBDEB00u;
 	do
 	{
-		crc = (crc & ~0xFFu) | mem_read8(bytes);
+		crc = (crc & ~0xFFu) | bytes[0];
 		bit_count = 8u;
 		bytes++;
 		do
@@ -186,8 +144,19 @@ uint16_t crc16(uint32_t bytes, uint32_t byte_count)
 		bit_count--;
 	} while (bit_count != 0u);
 	crc = crc >> 16;
-	world_ram_end();
 	return crc;
+}
+
+/* crc16 over a struct eeprom_contents (the state's 'record'): its bytes as the V70 holds them
+   (eeprom_contents_byte), the same as the host's on a little-endian processor */
+uint16_t crc16_eeprom_contents(const struct eeprom_contents *record, const void *data, uint32_t byte_count)
+{
+	uint8_t image[sizeof *record];
+	const uint8_t *place = data;
+
+	for (uint32_t index = 0u; index < byte_count; index++)
+		image[index] = eeprom_contents_byte(record, place + index);
+	return crc16(image, byte_count);
 }
 
 /* Returns the crc16 of the program's 48-byte signature text at 00010C (OUTRUNNERS EUROPA and its build
@@ -195,11 +164,12 @@ uint16_t crc16(uint32_t bytes, uint32_t byte_count)
    (load_settings). */
 uint16_t signature_checksum(void)
 {
-	uint32_t signature_length = 0, signature_text = 0;
+	uint32_t signature_length = 0;
+	const uint8_t *text = NULL;
 
-	signature_text = signature_text_ADDRESS;
+	text = signature_text;
 	signature_length = 0x30u;
-	return crc16(signature_text, signature_length);
+	return crc16(text, signature_length);
 }
 
 /* The two tasks' frame loops, one function in the C: second_task(0) is the second task (from 0006B0),
@@ -222,7 +192,9 @@ uint16_t signature_checksum(void)
    game mode 1 with a fade in (fade 1), network_check_again, and the boot task's part again. */
 void second_task(uint32_t entry_point)
 {
-	uint32_t attract_car_list = 0, block_count = 0, clear_address = 0, fill = 0, fill_high = 0, input_changes = 0, mode = 0;
+	uint32_t block_count = 0, fill = 0, fill_high = 0, input_changes = 0, mode = 0;
+	uint32_t *clear_address = NULL;
+	const uint8_t *attract_car_list = NULL;
 
 	switch (entry_point)
 	{
@@ -236,15 +208,15 @@ void second_task(uint32_t entry_point)
 			if (world->test_mode_on != 0u)
 				break;
 			link_receive_records();
-			r14 = race_entries_update(r14);
-			race_progress_update(&r12, &r14);
-			r12 = course_records_update(r12);
+			race_entries_update();
+			race_progress_update();
+			course_records_update();
 			world->game_frame_count++;
 			screen = &game->screen_1;
-			input_changes = take_screen_inputs();
+			take_screen_inputs();
 			mode = screen->game_mode;
 			player_car = &screen->car;
-			mode = check_game_start(mode, input_changes);
+			mode = check_game_start(mode);
 			switch (mode)
 			{
 			case 0:
@@ -286,8 +258,8 @@ void second_task(uint32_t entry_point)
 		break;
 	case 1:
 		link_take_master_settings();
-		io_write16(IRQ_TIMER_0, 0x39u);
-		io_write16(IRQ_TIMER_1, 1u);
+		device_write16(IRQ_TIMER_0, 0x39u);
+		device_write16(IRQ_TIMER_1, 1u);
 		game->screen_2_vblanks_high = 0u;
 		game->screen_2_vblanks = 0u;
 		game->screen_1_vblanks_high = 0u;
@@ -296,10 +268,10 @@ void second_task(uint32_t entry_point)
 		world->task_swapping = 0xFFu;
 		attract_car_list = first_attract_car_lists[game->machine_count];
 		input_changes = game->screen_2.car_number;
-		game->screen_1.next_attract_car = FIRST_ATTRACT_CARS(attract_car_list)[game->screen_1.car_number];
-		game->screen_2.next_attract_car = FIRST_ATTRACT_CARS(attract_car_list)[(int32_t)input_changes];
-		io_write8(IO_1_CNT, 6u);
-		io_write8(IO_2_CNT, 0x86u);
+		game->screen_1.next_attract_car = attract_car_list[game->screen_1.car_number];
+		game->screen_2.next_attract_car = attract_car_list[(int32_t)input_changes];
+		device_write8(IO_1_CNT, 6u);
+		device_write8(IO_2_CNT, 0x86u);
 		second_task_frames();
 		break;
 	}
@@ -307,39 +279,38 @@ void second_task(uint32_t entry_point)
 	{
 		world->task_swapping = 0u;
 		wait_for_frame();
-		r12 = test_mode_start();
+		test_mode_start();
 		do
 		{
 			wait_for_frame();
 			test_mode_frame();
 		} while (world->test_mode_on != 0u);
 		interrupts_off();
-		io_write8(IO_1_CNT, 4u);
-		io_write8(IO_2_CNT, 0x80u);
+		device_write8(IO_1_CNT, 4u);
+		device_write8(IO_2_CNT, 0x80u);
 		fill = 0u;
 		fill_high = 0u;
 		block_count = 0x100u;
-		clear_address = GAME_VARIABLES;
+		clear_address = &game->waiting_task_frame;
 		do
 		{
-			CLEARED_RAM_WORDS(clear_address)[0] = fill;
-			CLEARED_RAM_WORDS(clear_address)[1] = fill_high;
-			clear_address += 8u;
-			CLEARED_RAM_WORDS(clear_address)[0] = fill;
-			CLEARED_RAM_WORDS(clear_address)[1] = fill_high;
-			clear_address += 8u;
-			CLEARED_RAM_WORDS(clear_address)[0] = fill;
-			CLEARED_RAM_WORDS(clear_address)[1] = fill_high;
-			clear_address += 8u;
-			CLEARED_RAM_WORDS(clear_address)[0] = fill;
-			CLEARED_RAM_WORDS(clear_address)[1] = fill_high;
-			clear_address += 8u;
+			clear_address[0] = fill;
+			clear_address[1] = fill_high;
+			clear_address += 2;
+			clear_address[0] = fill;
+			clear_address[1] = fill_high;
+			clear_address += 2;
+			clear_address[0] = fill;
+			clear_address[1] = fill_high;
+			clear_address += 2;
+			clear_address[0] = fill;
+			clear_address[1] = fill_high;
+			clear_address += 2;
 			block_count--;
 		} while (block_count != 0u);
-		move_halfwords(WORK_RAM + 0x1FF84u, second_task_start_frame_ADDRESS, 0x3Eu);
+		host_clear_to(&game->waiting_task_frame, clear_address);
+		task_start(second_task_start);
 		player_car = &game->screen_2.car;
-		game->waiting_task_frame = 0x21FF84u;
-		world->waiting_task_stack = 0x21F800u;
 		initialise_game();
 		lcd_reset();
 		game->screen_1.game_mode = 1u;
@@ -353,8 +324,8 @@ void second_task(uint32_t entry_point)
 		interrupts_on();
 		network_check_again();
 		link_take_master_settings();
-		io_write16(IRQ_TIMER_0, 0x39u);
-		io_write16(IRQ_TIMER_1, 1u);
+		device_write16(IRQ_TIMER_0, 0x39u);
+		device_write16(IRQ_TIMER_1, 1u);
 		game->screen_2_vblanks_high = 0u;
 		game->screen_2_vblanks = 0u;
 		game->screen_1_vblanks_high = 0u;
@@ -363,10 +334,10 @@ void second_task(uint32_t entry_point)
 		world->task_swapping = 0xFFu;
 		attract_car_list = first_attract_car_lists[game->machine_count];
 		input_changes = game->screen_2.car_number;
-		game->screen_1.next_attract_car = FIRST_ATTRACT_CARS(attract_car_list)[game->screen_1.car_number];
-		game->screen_2.next_attract_car = FIRST_ATTRACT_CARS(attract_car_list)[(int32_t)input_changes];
-		io_write8(IO_1_CNT, 6u);
-		io_write8(IO_2_CNT, 0x86u);
+		game->screen_1.next_attract_car = attract_car_list[game->screen_1.car_number];
+		game->screen_2.next_attract_car = attract_car_list[(int32_t)input_changes];
+		device_write8(IO_1_CNT, 6u);
+		device_write8(IO_2_CNT, 0x86u);
 		second_task_frames();
 	}
 }
@@ -378,7 +349,7 @@ void second_task(uint32_t entry_point)
    single_task is clear, and back to screen 2's when it is set. */
 void second_task_frames(void)
 {
-	uint32_t input_changes = 0, mode = 0;
+	uint32_t mode = 0;
 
 	for (;;)
 	{
@@ -389,14 +360,14 @@ void second_task_frames(void)
 			break;
 		if (world->second_task_waiting == 0u)
 			link_receive_records();
-		r14 = race_entries_update(r14);
-		race_progress_update(&r12, &r14);
-		r12 = course_records_update(r12);
+		race_entries_update();
+		race_progress_update();
+		course_records_update();
 		screen = &game->screen_2;
-		input_changes = take_screen_inputs();
+		take_screen_inputs();
 		mode = screen->game_mode;
 		player_car = &screen->car;
-		mode = check_game_start(mode, input_changes);
+		mode = check_game_start(mode);
 		switch (mode)
 		{
 		case 0:
@@ -440,15 +411,15 @@ void second_task_frames(void)
 			if (world->test_mode_on != 0u)
 				return;
 			link_receive_records();
-			r14 = race_entries_update(r14);
-			race_progress_update(&r12, &r14);
-			r12 = course_records_update(r12);
+			race_entries_update();
+			race_progress_update();
+			course_records_update();
 			world->game_frame_count++;
 			screen = &game->screen_1;
-			input_changes = take_screen_inputs();
+			take_screen_inputs();
 			mode = screen->game_mode;
 			player_car = &screen->car;
-			mode = check_game_start(mode, input_changes);
+			mode = check_game_start(mode);
 			switch (mode)
 			{
 			case 0:
@@ -486,15 +457,17 @@ void second_task_frames(void)
 }
 
 /* Each frame before the game mode's code: in the attract modes (not 0, not 6), with a credit on the seat
-   (seat1_credits, seat2_credits for screen 2) or free play (free_play), blinks the START lamp (bit 2 of
-   the seat's port_d_outputs, 8 frames on and 8 off by start_lamp_blink); START pressed (buttons_pressed
-   bit 6) takes the credit (not with free play; and clears the bytes at 20E0A2 and 20E0AA, after each
-   seat's coin units), turns the lamp off and starts a game: game mode 6 at step 0, link_event 1, the
-   race record's car part cleared (race_record_clear) and race entry_request = FF. Returns the game mode. */
-uint32_t CONSOLE_ORIGINAL(check_game_start)(uint32_t mode, uint32_t seat_credits)
+   (seat_credits[0].credits, seat_credits[1].credits for screen 2) or free play (free_play), blinks the
+   START lamp (bit 2 of the seat's port_d_outputs, 8 frames on and 8 off by start_lamp_blink); START
+   pressed (buttons_pressed bit 6) takes the credit (not with free play; and clears the bytes at 20E0A2
+   and 20E0AA, after each seat's coin units), turns the lamp off and starts a game: game mode 6 at step
+   0, link_event 1, the race record's car part cleared (race_record_clear) and race entry_request = FF.
+   Returns the game mode. */
+uint32_t CONSOLE_ORIGINAL(check_game_start)(uint32_t mode)
 {
 	uint8_t lamp_blink = 0;
 	uint32_t index = 0, play_mode = 0;
+	struct seat_credits *seat_credits = NULL;
 
 	if (mode == 0u || mode == 6u)
 		return mode;
@@ -506,11 +479,6 @@ uint32_t CONSOLE_ORIGINAL(check_game_start)(uint32_t mode, uint32_t seat_credits
 		game->port_d_outputs[index] = (game->port_d_outputs[index] & ~4u) | ((lamp_blink & 8u) >> 1);
 		if ((screen->buttons_pressed & 0x40u) == 0u)
 			return mode;
-		if (game->eeprom.settings.free_play == 0u)
-		{
-			SEAT_CREDITS(seat_credits)->credits--;
-			SEAT_CREDITS(seat_credits)->bonus_units = 0u;
-		}
 		screen->start_lamp_blink = 0u;
 		game->port_d_outputs[index] &= ~4u;
 		play_mode = 6u;
@@ -520,11 +488,11 @@ uint32_t CONSOLE_ORIGINAL(check_game_start)(uint32_t mode, uint32_t seat_credits
 		screen->game_mode_spare = 0u;
 		screen->link_event = 1u;
 		race_record_clear();
-		RACE(screen->race)->entry_request = 0xFFu;
+		host_of(screen)->race->entry_request = 0xFFu;
 		return play_mode;
 	}
 	seat_credits = seat_credits_addresses[index];
-	if (SEAT_CREDITS(seat_credits)->credits == 0u)
+	if (seat_credits->credits == 0u)
 		return mode;
 	lamp_blink = (uint8_t)(screen->start_lamp_blink + 1u);
 	screen->start_lamp_blink = lamp_blink;
@@ -533,8 +501,8 @@ uint32_t CONSOLE_ORIGINAL(check_game_start)(uint32_t mode, uint32_t seat_credits
 		return mode;
 	if (game->eeprom.settings.free_play == 0u)
 	{
-		SEAT_CREDITS(seat_credits)->credits--;
-		SEAT_CREDITS(seat_credits)->bonus_units = 0u;
+		seat_credits->credits--;
+		seat_credits->bonus_units = 0u;
 	}
 	screen->start_lamp_blink = 0u;
 	game->port_d_outputs[index] &= ~4u;
@@ -545,7 +513,7 @@ uint32_t CONSOLE_ORIGINAL(check_game_start)(uint32_t mode, uint32_t seat_credits
 	screen->game_mode_spare = 0u;
 	screen->link_event = 1u;
 	race_record_clear();
-	RACE(screen->race)->entry_request = 0xFFu;
+	host_of(screen)->race->entry_request = 0xFFu;
 	return play_mode;
 }
 
@@ -560,7 +528,7 @@ void wait_for_frame(void)
 		{
 			do
 			{
-				frame_wait(frame_ready_ADDRESS);
+				frame_wait(&game->frame_ready);
 				take_interrupts();
 			} while (game->frame_ready == 0u);
 			frame_end();
@@ -579,22 +547,22 @@ void wait_for_frame(void)
 /* Sets the game up, at start-up and after the test mode: 13, 0, 0, 1F to C00074 (which the board does
    not map); for screen 2, then 1, its objects' page cleared (clear_screen_ram) and its constants
    (init_screen: index, its video registers, the view's, the courses' stage lengths at 700);
-   initialise_board; then initialise_screen for screens 1 and 2. */
+   initialise_devices; then initialise_screen for screens 1 and 2. */
 void initialise_game(void)
 {
 	uint32_t checksum = 0;
 
-	io_write8(EVENT_CODE, 0x13u);
-	io_write8(EVENT_CODE, 0u);
-	io_write8(EVENT_CODE, 0u);
-	io_write8(EVENT_CODE, 0x1Fu);
+	device_write8(EVENT_CODE, 0x13u);
+	device_write8(EVENT_CODE, 0u);
+	device_write8(EVENT_CODE, 0u);
+	device_write8(EVENT_CODE, 0x1Fu);
 	screen = &game->screen_2;
 	clear_screen_ram();
 	init_screen();
 	screen = &game->screen_1;
 	clear_screen_ram();
 	checksum = init_screen();
-	initialise_board(checksum);
+	initialise_devices(checksum);
 	screen = &game->screen_1;
 	initialise_screen();
 	screen = &game->screen_2;
@@ -619,9 +587,9 @@ void initialise_screen(void)
    (start_sound_program), three lists of tile pages unpacked at once (unpack_tile_pages: 109420, 109428,
    109578), then the inputs read and taken twice (read_switches_and_analog, take_screen_inputs) so that
    their previous values hold. */
-void initialise_board(uint32_t checksum)
+void initialise_devices(uint32_t checksum)
 {
-	uint32_t tile_page_list = 0;
+	const struct tile_page_entry *tile_page_list = NULL;
 
 	init_io_chips();
 	load_settings(checksum);
@@ -631,12 +599,12 @@ void initialise_board(uint32_t checksum)
 	bookkeeping_check();
 	init_coins();
 	start_sound_program();
-	tile_page_list = boot_tile_pages_5d_ADDRESS;
-	unpack_tile_pages(tile_page_list, r12);
-	tile_page_list = boot_tile_pages_5e_ADDRESS;
-	unpack_tile_pages(tile_page_list, r12);
-	tile_page_list = boot_tile_pages_29_to_4e_ADDRESS;
-	unpack_tile_pages(tile_page_list, r12);
+	tile_page_list = boot_tile_pages_5d;
+	unpack_tile_pages(tile_page_list);
+	tile_page_list = boot_tile_pages_5e;
+	unpack_tile_pages(tile_page_list);
+	tile_page_list = boot_tile_pages_29_to_4e;
+	unpack_tile_pages(tile_page_list);
 	read_switches_and_analog();
 	read_switches_and_analog();
 	take_screen_inputs();

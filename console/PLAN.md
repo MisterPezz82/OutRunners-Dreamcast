@@ -862,6 +862,361 @@ merged here; this repository adds console/, the ports and their documents.
   Windows, Android and iOS.
 - 1.4.0: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v1.4.0.md.
 
+## Done (26-11-2026)
+
+- FULL's and REVERSE's background changes without a cut (issue 30): a route's change at a fork goes to the new
+  background's own pages, whole, from its first step, and the old background fades out under them in 24 frames
+  (Sebas: a short fade over the cut). The game's change is four page words, a step of the view's turn away and
+  back each: the background left (the first four of the nine pages), then a page that joins the two in the
+  column out of sight, then the new one's. A route takes the change of the game's way to its stage, whose
+  first pages are another stage's (FULL's 1 to 2 is the game's 0 to 2), at the step the game puts the new
+  palette: the canyon and its purple sky went in a frame (frame 6795 of tests/console/full.txt; every change
+  of REVERSE, which comes to each stage from the other end). And where the view turned the other way than the
+  set was drawn for, the joining page sat in the column it was not drawn for: the view came back over its
+  edges (the desert cut against the hills at 7040) and its last swap was in sight (San Francisco's skyline
+  gone at 7087). No page in the ROM joins two stages the game never joins: route_background_pages puts the
+  set's last page word after each of the game's steps, and route_background_fade asks the runtime, before
+  the first, for s32_video_fade_tilemap (runtime/src/video.c, the port's own, as WIDE and the extra palette):
+  the tilemap's pages, tile bank and the screen's palette as they are, drawn again each frame at the
+  tilemap's scroll and weighed out of each pixel's colour, 24/25 down to 1/25. The new background's colours
+  are right from that step (the game's palette there is for all nine pages). turn_background_pages (31-10:
+  the columns swapped in the order the view's turn takes them) and WIDE's case for it are gone: a route's
+  change at a fork swaps no column; within a stage (road events 4 and 5) the course's own set is the turn's.
+  Checked: FULL's and REVERSE's changes frame by frame, 4:3 and WIDE (the canyon into San Francisco's bay at
+  6795, no edge at 7040 nor 7086, REVERSE's Uluru into Egypt at 5917); the arcade's 16 scenarios identical,
+  picture and sound, and the static analysis' 16103 addresses found; the console's headless game on
+  tests/console the same as before in menu, controls, CLASSIC, TIME ATTACK, 2 PLAYERS and ARCADE (state,
+  picture and sound), in FULL and REVERSE the same sound (their state differs where the changes' page words
+  do, and after the turned ones till the next change: next_page_words in the other set). Every target built
+  with MSVC with no warnings, video.c and routes.c with clang for arm64 (-Wall -Wextra). A fade costs a draw
+  of the tilemap and a second look down the layers at each pixel: CLASSIC with one on all the time, 6.5% more
+  time a frame on one thread, 4% on four.
+- Three players' reports on 1.4.0 (issues 60, 61 and 62, nicolasbrut-cell). The mouse's pointer, hidden over the
+  window once it has stood still for two seconds, from the start too, and shown again as it moves (60: a Raspberry
+  Pi's under Batocera sat in the middle of the screen with no mouse to move it): pointer_event and pointer_frame in
+  ports/sdl/main.c, TMNT's, on every build but the devices' (ORUNNERS_HANDHELD). The radio's MUSIC the cabinet's
+  again by default (61: going round it all made the station a few presses away, and the cabinet's MUSIC comes back
+  to the car's song): OPTIONS > SOUND > MUSIC BUTTON, ARCADE (the game's own, from the car's song to the station and
+  back to it) or ALL SONGS (25-11's round: each song, the station after Last Wave, Magical Sound Shower again; for
+  the touch controls, which have no << and >>, or one key), all_songs in outrunners.ini and the console headless's
+  --all-songs. The version in OPTIONS at the right edge of the picture shown, not of the frame (62, and 21, closed
+  on 10-11 with no change made): WIDE 16:10's and 16:9's frames, 384 and 416 columns, are shown 358 and 398 wide,
+  and the version 3 columns from the frame's edge lost 10 and 6 of them; console_wide_shown_width has the widths
+  the window shows (ports/sdl's screen_width takes them from it) and console_wide_shown_side places the version.
+  Checked: the console's headless game, CLASSIC with MUSIC pressed every 300 frames, the car's song and the radio's
+  state at each change: ARCADE song 7, the station, 7, the station and so on; ALL SONGS 7, 8, 9, the station, 0, 1
+  and on, as 1.4.0; OPTIONS' picture at frame 890 of tests/console/menu.txt in OFF, 16:10, 16:9, 20:9 and 21:9, cut
+  to the window's width: the version whole, 3 columns from the edge, in each (in 16:10 and 16:9 it was cut, V1.4.);
+  tests/console's menu, CONTROLS, 2 PLAYERS, CLASSIC, TIME ATTACK and ARCADE's race to Niagara the same as the build
+  before (state, picture and sound), and the menu in WIDE 16:9 different in the picture only while OPTIONS shows
+  (727-982, 1105-1182, 1265-1302; the state while the sprite list keeps the version's letters, to 1568), the sound
+  the same; every target with no warnings. Not tried: the pointer under Batocera on a Pi, nor live on Windows (the
+  mouse is the player's).
+- 1.4.1: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v1.4.1.md: issues 30,
+  60, 61 and 62. The assets are 1.4.0's (the extraction's layout unchanged): the devices' games of 1.4.0 are taken.
+- The computers' executables' icon is Sebas's car alone, see-through around it, not on the sunset's plate (Sebas:
+  his car, never the made one): tools/make_icon.py writes ports/sdl/icon's outrunners.ico as a picture of the
+  player's own is made (--ico, the same file to the byte as local/icon_pc.png's), outrunners.png and .icns the
+  car's pixels enlarged 4 times; the devices' (Switch, iOS, Android) keep the plate, which their systems want
+  opaque to the edges, the same to the byte. And a picture of the player's own that cannot be made an icon stops
+  CMake's configuration: build/static had been configured with a Python 3.14 whose Pillow does not load, and the
+  executables had the made icon in its place, unsaid.
+- STEERING > TYRE SLIP (issue 48, antonioneves69: Cannonball-DX's tyre slip for OutRun): while the car's tyres
+  slide past their grip (car skidding, which player_car_drive sets with the tyres' noise 3 and the smoke), a racing
+  wheel shakes at TYRE SLIP's percent (the motor's sine, SHAKE_PERIOD; the motor's own shake goes first) and its
+  spring eases to 67% (Cannonball-DX's "sliding"), and a game controller rumbles as for the motor; 20% by default,
+  0% neither, tyre_slip in outrunners.ini. console_tyres_sliding says it for a seat; forces.c holds a slide 8
+  frames from its last (SLIP_HOLD), so a car at the edge of its grip does not start and stop the effects each
+  frame. The arcade build has none (TYRE_SLIP 0: the cabinet's forces alone). Checked: CLASSIC on the console's
+  headless game with --autopilot, the seat's slides as console_tyres_sliding has them: 2525-2534, 3499-3544,
+  3911-4010, 4411-4500 (whole, not frame by frame); forces.c built with SDL 3's headers and stubs of SDL's
+  functions (a wheel with a spring and a sine, a game controller with rumble alone), five cases: the spring
+  eased and the sine at 20% while sliding and 7 frames after, then both as before; the motor's 50% over the
+  slide's and back to 20%; TYRE SLIP 0 changing nothing; the controller's rumble at 20% and stopped after the
+  hold; nothing at all opened with every force at 0 (the same test fails with no hold and with no easing); the
+  STEERING page with its line; every target with no warnings. Not tried: a racing wheel or a controller.
+- 1.4.2: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v1.4.2.md: issue 48 and
+  the computers' icon. The assets are 1.4.0's (the extraction's layout unchanged): the devices' games of 1.4.0 and
+  1.4.1 are taken.
+- TYRE SLIP on the phone too (Sebas, trying it on Android: it vibrated off the road alone): forces_device takes
+  the slide as forces_frame does, for the players on the touch controls (PHONE VIBRATION off: neither), held
+  SLIP_HOLD frames, the motor's first, and a vibration asked again at once as its strength changes. And WHEEL
+  ROTATION is a computer's alone, beside CENTRING and SET UP WHEEL (Sebas: Android showed it, at 270): a
+  device's sticks turn the game's wheel all the way whatever the ini says (stick_wheel), as raising it there only
+  made them turn it less. Checked: forces.c's stub test with a phone's vibrator (SDL_GetHaptics' VIBRATOR_SERVICE),
+  P6: nothing before the slide, 20% while sliding, the motor's 50% over it and back to 20% at once, 7 frames held,
+  stopped on the 8th, nothing with PHONE VIBRATION off; it fails with the slide not felt on the phone, with no
+  hold and with no new vibration on a new strength; the Android build and every Windows target with no warnings
+  (MAME's gew.cpp's of the reference tools aside), the APK's game with TYRE SLIP and PHONE VIBRATION and without
+  WHEEL ROTATION and CENTRING; Sebas tried it on his phone, on the touch controls ("está perfecto"). Not tried: a
+  racing wheel or a game controller.
+
+## Done (30-11-2026)
+
+- Racing wheels' forces back (issue 67, a regression of 1.4.0's SDL 3; issue 46's reporter, a G920): the wheel
+  centred as hard whatever CENTRING said, and VIBRATION did nothing. SDL 3, unlike SDL 2, says no game controller
+  has a haptic (SDL_IsJoystickHaptic) unless its SDL2_COMPAT hint is on, and the game opens every device as a
+  game controller, a wheel too: from 1.4.0 to 1.4.2 no wheel's haptic was opened (so issue 46's fix and 1.4.2's
+  TYRE SLIP reached none). What was left on Windows is the autocentre SDL's DirectInput turns on as it opens a
+  force feedback device. forces.c's look turns the hint on while it opens a haptic, and only then; a haptic is
+  kept for a spring or an autocentre (a wheel), not for a sine alone, which Linux can give a rumbling controller:
+  those go on rumbling. outrunners.log says when a device has no haptic, or neither of the two. The tests before
+  had SDL's functions as stubs, which know nothing of this. Checked: forces.c with SDL 3.4.20 itself on Linux
+  (WSL) and virtual devices (uinput) opened as the game does: a G920's IDs with a spring, a sine and a gain (8 of
+  the 10 checks of its forces fail without the fix, none with it: the spring at CENTRING 30 and 80, run, eased to
+  67% in a slide and back, gone at 0; VIBRATION 50's sine, TYRE SLIP 20's) and a controller with rumble (still
+  rumble, no sine, with the fix and without); the hint off after; forces.c over the SDL 2 layer; every Windows
+  target with no warnings. Not tried: a real wheel, nor force feedback on Windows (DirectInput).
+- 1.4.3: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v1.4.3.md: issues 63,
+  65 and 67. The assets are 1.4.0's (the extraction's layout unchanged): the devices' games of 1.4.0 to 1.4.2 are
+  taken.
+
+## Done (04-12-2026)
+
+- WIDE's background at a change, its first swap too (issue 71, two players: after the pre-stage, at the fork,
+  a rough cut at the edge of the background beyond 4:3). The game's first swap of a change (the turn past
+  2A0) puts the joining page in the column the 320 columns have just left; a side shows that column at any
+  turn (the turn reaches only about 2A8), so it waited for nothing (31-10). The joining page there is the new
+  background's sky, flat, and the old sky fades to it from the swap (background_leaving_fades): for about two
+  hundred frames, as the view stayed turned, a side showed a strip of flat sky cut against the old one's
+  gradient and clouds (FULL's within a stage too: a strip of flat green by the trees). Its page word now waits
+  for those fades to be over (leaving_fades_on: the screen's palette fades at their palettes; the road's go on
+  longer), the two skies then the same, and comes in over the old one in a short fade (s32_video_fade_tilemap,
+  24 frames, as a route's change), while the turn is still past 2A0, so the 320 columns are the same: the
+  joining page's clouds end in a cut, which the game itself shows in its 320 columns as the view comes back.
+  Should the view come back first, at 2A6 on the way back (WIDE_FIRST_SWAP_BACK), without the fade. Checked on
+  the console's headless game: ARCADE to Niagara (tests/console/arcade_niagara*.txt) at 16:9, its two changes
+  frame by frame before and after (the strip gone, the side's clouds fading out at 4430-4454); its middle 320
+  columns (--board-edges --middle-hashes) the same as 4:3's in every frame of 16,000 at 16:10, 16:9, 20:9 and
+  21:9 but the two the build before had and one more, 11473, 4 pixels at the edge of the horizon, where the
+  game swaps at a turn of exactly 2A0, its column then 2 pixels into the 320 (FULL's 73979 the same, one
+  column); FULL (116,000 frames) and REVERSE (30,000) at 16:9 the same way, three changes and one changed;
+  tests/console's eight at 4:3 identical to the build before (state, picture, sound); the arcade's 16
+  scenarios identical; every Windows target and the Switch's game with no warnings. Not tried: the devices.
+- 1.4.4: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v1.4.4.md: issues 68,
+  69 and 71. The assets are 1.4.0's (the extraction's layout unchanged): the devices' games of 1.4.0 to 1.4.3 are
+  taken.
+
+## Done (16-12-2026)
+
+- The sound's device at its own rate (issue 76: a Raspberry Pi 4 on Batocera with PipeWire, silent on a TV's
+  HDMI, sound on a PC monitor's). SDL_OpenAudioDeviceStream opens the device with the stream's format, and SDL 3
+  takes the higher of it and 48000 Hz: the device was opened at the mix's 55555 Hz, and PipeWire took the HDMI
+  to 88200 Hz, a rate a TV may not take (every other program sends 48000). main.c's open_audio opens the default
+  device at its own format (SDL_OpenAudioDevice with no spec) and binds the 55555 Hz stream to it, which SDL
+  converts; paused until the start's cushion is in, as before. outrunners.log says the device's rate, channels
+  and sample frames. SDL 2's layer (the Anbernic's, the R36S's) as before. Checked: on Windows the device at
+  48000 Hz (WASAPI, 480 sample frames) and the stream's queue steady at 2.4 frames while the title plays (a
+  temporary line); every Windows target, the Raspberry Pi's package (ports/raspberrypi/wsl.sh) and the
+  Anbernic's game (its SDL functions none newer than 2.0.12) with no warnings. Not tried: a Raspberry Pi, a TV,
+  the Switch's, Android's and macOS's builds.
+- **The ChevimanPorts splash after the SEGA presentation** (Sebas, 16-12-2026: the one sunset-port and TMNT's port
+  show after their publisher's logo): sunset-port's picture (console/art/chevimanports.bmp, 288 by 192) at half its
+  size, each pixel the four under it averaged, in the middle of the left screen on black (WIDE's sides black too),
+  10 of the screen's frames fading in, 60 whole and 10 fading out once the SEGA has faded and the sound program is
+  back on its set 0 (presentation.c's splash_frame, console_presentation_frame still true: the game waits, its
+  screen black). The game's video does not draw it: the port draws it over the frame (console/splash.c's
+  console_draw_splash, as the CONTROLS page's pictures are), main.c's show_screens in the window and write_bmp in
+  the headless. START or OK cuts it short, and one pressed during the presentation leaves it out (the title comes
+  after either). It is a picture beside the executable: the window's port reads it with SDL as input_prompts.bmp
+  (load_splash: an APK's assets, the Switch's romfs, the .app's Resources on macOS and iOS) and hands it to the
+  console (console_set_splash); the headless reads it with sunset-port's read_bmp (console_load_splash: beside the
+  executable, else console/art). The Windows, Linux and macOS packages (build/bin, the .app), the Raspberry Pi's
+  (build.sh), the iOS app, the APKs (android.cmake's assets), the Switch's (the .nsp's pieces, which OutRunners
+  NSP puts in its RomFS beside the assets pack, and the .nro's romfs) and Anbernic's and the R36S's PORTS
+  (anbernic.cmake, make_ports.c) carry it; OutRunners Arcade reads nothing of it. Checked with the console's
+  headless: the SEGA has faded by frame 348, the splash is lit from 351 to 508 (whole from 370 to 490), black to
+  514, and the title fades in from 516; tests/console/menu.txt the same sound throughout and the same picture
+  from 1393 (ARCADE started), the state not (the title 160 frames later); the arcade's 16 scenarios identical;
+  every Windows target with no warnings of the port's (MAME's gew.cpp's six, as before), the Anbernic's game (its
+  SDL functions none newer than 2.0.12) and the Raspberry Pi's package built. Not tried: the devices, the
+  Switch's, Android's, iOS's and macOS's builds.
+- 1.4.5: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v1.4.5.md: issues 72,
+  73 and 76 and the splash. The assets are 1.4.0's (the extraction's layout unchanged): the devices' games of
+  1.4.0 to 1.4.4 are taken.
+
+## Done (19-12-2026): toward 2.0, the decompilation whole
+
+- **The decompilation's last version merged** (outrunners-decomp 20d2ab4, the whole program decompiled): the
+  video and the sound as layers of their own (video/layer.h: the memories video_ram and sprite_ram, the device's
+  calls video_colours, video_mixer, video_sprite_copy_jump...; sound/layer.h: sampled_note_on and the other
+  events), and the host's pointers (host_of, address_of, call_code_elsewhere for the console's functions by
+  number, data_elsewhere and address_elsewhere). console/ rewritten to them (routes, route_select, ghost, draw,
+  side_map, sound_mix, network, menu); game.c's world_link_region takes CONSOLE_ORIGINAL's address_elsewhere.
+- **The pack, version 2**: each piece's units (a byte's width and place, UNIT(width, place)) and the sound's
+  tables by name, which the new loader needs (the record views, assets_sound_table). The first run builds it in C
+  from the ROM and runtime/src/extract_layout.c, generated by tools/extract_layout.py from a pack (7740 links, 8
+  values, 664 pieces' units as runs, 406 sound names, 1 sprite block: some 500 KB of places and names, no byte of
+  the ROM's). The pack carries its maker; one of another build is made again. orunners_assets_check ROM FOLDER
+  says "the same" against extract_assets.py's. The `assets` folder of the versions before is no longer read.
+- **FULL's and REVERSE's palettes**: routes.c's palette_blocks_now gave each block the next 16 colours; the game's
+  upload_palette_list gives every block the same 16 (REVERSE's picture differed from frame 3213, 1640 bytes of
+  palette).
+- Checked: the console's headless against 1.4.5 (build/bin) on tests/console (arcade_niagara, classic, controls,
+  menu, time_attack, two_players, reverse 30001 frames, full 116001): the same picture in every frame; the
+  state differs (the game's memory as the new decompilation lays it out) and the sound (the sampler's 44643 Hz,
+  55555 before). The first run from orunners.zip in OutRunners.exe (no window: SDL's dummy) wrote the pack and
+  ran 600 frames, the picture the headless's; a second start took the same pack; OutRunners Arcade on the
+  console's pack the same picture as the game's headless.
+- **Issue 33, a room's code**: arcade-lan 0.5.1 (after TMNT's FREE PLAY, 0.4.0, whose byte of the beacon's rules says
+  the code too; protocol 3, which a device of the library before it does not hear): lan_host_coded makes a room with
+  a code of 4 letters (LAN_CODE_LETTERS, no I, O, 0 or 1), lan_code gives it, and lan_join_coded joins with it; every
+  datagram of the room but a beacon, a SEEK and a REFUSED ends with a SipHash-2-4 tag keyed by the game's letters and
+  the code; the host refuses a wrong code ("WRONG CODE"), 8 a second at most, a JOIN under the name of a device in
+  the room too (a security review of the pushed commit found it unchecked: the codes could be tried at the host's
+  speed under that name), and a code given is kept whatever the room's beacon says. The game: NETWORK's ROOM CODE ON
+  or OFF (saved: room_code), the host's ROOM page with its code, JOIN's list says CODE for a room that asks for one
+  and the CODE page writes it. Checked: lan_test (a coded room: its beacon, a wrong code and none refused, the right
+  one in lower case taken, a LEAVE without its tag dropped, its game run) and lan_link_test; two console headless
+  games in real time: a wrong code back on NETWORK with THE ROOM'S CODE IS WRONG, TH3T in the room as its second
+  device, an open room's race as before.
+- **VSYNC with the screen's pace**: on a screen within half a percent of 60 Hz or a multiple of it (59.94,
+  119.88, 120 Hz) each frame stays as many refreshes and the screen paces the game (main.c's apply_vsync,
+  screen_paced, wait_for_frame); the sound's stream plays a little faster or slower (SDL_SetAudioStreamFrequency
+  Ratio, 0.995 to 1.005) as its queue grows or shrinks around 3 frames; 8 frames of 120 late for their refresh,
+  and the clock paces them again. Elsewhere (75, 144 Hz) as before. Checked on a 144 Hz monitor: the clock's pace
+  as before; a build that took every third refresh ran at 47.96 frames a second (144 / 3). Not tried on a 60 Hz
+  screen.
+- **SMOOTH and CRT through the GPU's shader** (ports/sdl/gl_present.c): one GLSL 1.00 / 1.10 shader in SDL 3's
+  own GL renderer ("opengl", "opengles2"), between its draws (SDL_FlushRenderer) with GL's state put back; each
+  pixel's sharp bilinear worked out at once (no picture at a whole number of times), and CRT's scanlines,
+  phosphors and vignette as make_crt_overlay's. Windows' window asks for SDL's OpenGL renderer first (Direct3D 11
+  before). Where there is no GL renderer (Metal on macOS and iOS), or in the handhelds' SDL 2, as before.
+  Checked on Windows: CRT's picture within 1 of 255 of 1.4.5's in every pixel. Not tried: Linux, the Raspberry
+  Pi, Android, the Switch.
+- Measured, the frame on a Ryzen 9 5900XT (arcade's headless, race_to_goal): the game 1.1 ms; the video 5.8 ms on
+  one core (the layers 2.5, the mixer 2.1, the sprites 1.2), 1.9 ms with three more threads.
+- **The video on the GPU: the mixer, the layers and the sprites** (ports/sdl/gl_mixer.c; Sebas: "si es mas barato
+  mandalo al gpu para no hacer mezclas": with a GL 3 / GLES 3 renderer the CPU neither mixes nor draws, no path
+  between). The video describes what it would mix (s32_video_mix_place, s32_video_mixing), row by row what it would
+  draw of the layers (s32_video_layers_elsewhere: each row's record and its clip windows' runs), and writes down the
+  sprite lists instead of drawing them (s32_video_sprites_place, s32_video_sprite_ops: the buffers' erases and each
+  sprite's place, zooms, clips and colours, 128 bytes). Three GLSL ES 3.00 / 1.30 shaders over integer textures draw
+  the text, the tilemaps, the bitmap, the backdrop and the faded tilemap's look from the video RAM (128 KB a frame)
+  and the tiles' pens (once); the sprites, in the list's order, into the GPU's own sprite buffers from the sprite
+  ROM's words (once), each pixel's pen as draw_sprite_row steps to it (the zooms, the words up to an end code), a
+  shadow sprite into a plane of its own; and mix them into the window's texture. A row whose runs go back over
+  themselves (a window parked off the screen) is drawn by the CPU for its empty flag alone. The pause and
+  OPTIONS > CONTROLS read the GPU's frame back. --cpu-mixer, --cpu-layers and --cpu-sprites keep them on the CPU;
+  --gpu-check has both draw and compares, pixel for pixel; --frame-hashes hashes each frame as shown (the GPU's
+  read back). The handhelds' SDL 2 (the Anbernic's, the R36S's) the same: their window asks for OpenGL ES 3 first
+  (SDL 2's OpenGL ES renderer keeps it), the window's texture's number through SDL_GL_BindTexture, nothing newer
+  than SDL 2.0.12; where the system has no OpenGL ES 3, the CPU's video as before.
+  Checked on Windows (OpenGL 4.6 and OpenGL ES 3.2, NVIDIA): tests/console's 8 runs, 214,152 frames, the same with
+  everything on the GPU (and with the layers and the mixer alone, the mixer alone); the arcade's 17 scenarios in
+  the window, 1,133,986 frames, the same with everything on the GPU (and with the layers and the mixer alone, the
+  mixer alone); the menu's 2,001 frames shown the same hashes on the CPU, with the mixer on the GPU and with the
+  layers too; shaders broken on
+  purpose differ (the layers' pens: 2,048 frames of the menu's 2,421; the sprites' pixels: 2,376; the sprites'
+  end codes not looked for: none in the menu, 3,909 of arcade_niagara's 15,833). Measured, arcade_niagara with
+  --fast, ms of CPU a frame (all its threads): 3.48 with the CPU's video, 2.98 with the mixer on the GPU, 2.07 with
+  the layers too, 1.71 with the sprites too; 29.2 s, 27.1 s, 23.3 s and 20.3 s. Built with no warnings: Windows, the
+  Switch, Android, the Anbernic, the R36S, the Raspberry Pi's package. Not tried: a device (the Switch, Android, a
+  handheld, a Raspberry Pi), a GPU but NVIDIA's. Eden (the Switch's emulator) cannot: its shader recompiler has no
+  Maxwell IMUL ("Instruction IMUL (reg) is not implemented"), and the Switch's outrunners.log is now unbuffered
+  (newlib's was, so a game killed left it empty). The R36S without ORUNNERS_FRAMESKIP (Sebas: "Frameskip 0"):
+  every frame drawn, the picture on its GPU.
+- **The decompilation's two commits after it** (outrunners-decomp 5350ae1, in the same merge): no pointer before an
+  array (course.c's road projection, scenery.c's fork branch walk: the `[-1]` warnings gone), and the video layer's
+  back-end packs the text cells itself, so pcmcheck and s32ref link again. tools/core with core 54a9fc1 (the
+  decompiler that writes those walks; console-original dccb0cf): src/ written again with it is the same as the
+  merge's, file for file.
+  Checked: the arcade's 17 scenarios (--native-only --video against the decomp's references, which have the state
+  as the game keeps it; the port's build/scenarios are older) the same state and picture; the static analysis finds
+  16206 of 16206; every Windows target and the Anbernic's with no warnings of the game's (MAME's gew.cpp, in
+  pcmcheck, has three). The sound's check (tools/check_sound.py, which needs build/sound_timed) not run: the two
+  commits touch no sound.
+- 2.0.0: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.0.md. The assets'
+  pack is version 2: computers and iOS make it again from the ROM set; the devices' packs of 1.x's tools are refused
+  ("of another version of the game"). NETWORK is arcade-lan's protocol 3: 1.x's devices are not heard.
+- **The devices' makers make the pack again** (for 2.0.1): 2.0.0's OutRunners APK, NSP, Anbernic and R36S all
+  stopped with "...assets.folder/data/names.txt cannot be read". ports/switch/nsp/rom_pack.c took the assets out
+  into a folder and loaded it, as 1.x's first run wrote one; 2.0's game_assets_extract writes the pack itself, so
+  the "folder" was the pack. rom_pack_make is now game_assets_extract, the first run's, and a tool may take another
+  ROM set (game_rom_set_load reads it again each time). Found making an APK for a phone: nobody ran a maker for
+  2.0.0. Checked: 2.0.0's released OutRunners APK fails so on orunners.zip; with the fix the four makers make their
+  package from it (the NSP with Eden's keys and 2.0.0's Switch program); their packs and orunners_assets_check
+  --extract's the same, byte for byte (version 2); the console's headless runs 600 frames on the APK's pack, the
+  same picture as on the first run's. The computers' first run and iOS's (ios_assets) never went through it.
+- **OPTIONS > CONTROLS without reading the GPU's frame back** (issue 78, for 2.0.1): with the frame mixed on the GPU,
+  the page read it back each frame (gl_mixer_read, glReadPixels), put the keys' and buttons' pictures over it and
+  sent it up again; on a Raspberry Pi 4 the page crawled and froze ("Lagging stops when you open the mapping
+  screen asking to push a button"). Now draw_controls draws them alone over a transparent picture (controls_only)
+  and gl_mixer_overlay draws it over the GPU's frame in the window's texture: a fourth shader that leaves the frame
+  where the picture's alpha is 0, the picture an R32UI texture (unit 15) sent up only when it changes; where it
+  cannot, the frame read back as before. The log says once which ("gl: CONTROLS's pictures drawn over the frame on
+  the GPU"). Checked on Windows (NVIDIA): a run that opens CONTROLS and stays 3,100 frames on it (player 2's page and
+  back), 4,001 frames shown the same hashes on the GPU as on the CPU (--cpu-mixer) and as before, with OpenGL 4.6 and
+  with OpenGL ES 3.2 (SDL_RENDER_DRIVER=opengles2); --gpu-check 3,841 frames, none differ, on both; the same run with
+  --fast and no hashes 6.87 s before, 5.15 to 5.4 s after (the CPU's 6.8). Built with no warnings: Windows, Android,
+  the R36S, the Anbernic, the Switch, the Raspberry Pi. Not tried: a Raspberry Pi 4.
+- **SDL's vertex attributes off while the GPU draws** (for 2.0.1; from 2.0.0, found while checking issue 78):
+  forced to OpenGL ES on Windows (SDL_RENDER_DRIVER=opengles2) the game sometimes ended at once, a second or two
+  in, with an access violation (1 run of 5 to 24 that open CONTROLS, 2.0.0's build as well; none with OpenGL,
+  with --frame-hashes or with AddressSanitizer). A crash tracer linked into a build of its own (DbgHelp's stack
+  walk from the unhandled exception filter; never in the repository) caught it: nvoglv64.dll reading past a
+  page, from glDrawArrays in draw_sprite_ops. SDL's renderer for OpenGL ES leaves its attributes 1 and 2 (its
+  colour and its texture's corner) on, in its stream buffer of the last drawing's few vertices, and keep_state
+  kept only ATTRIBUTE_CORNER (0): every other array on was read for each of the sprites' thousands of vertices,
+  past that buffer (NVIDIA's driver reads it on the processor; another GPU may read anything, or stop). Now
+  keep_state (gl_mixer.c and gl_present.c) turns every other attribute's array off, 1 to GL_MAX_VERTEX_ATTRIBS,
+  and put_state_back turns those that were on back on. Checked on Windows (NVIDIA): 150 runs on OpenGL ES that
+  open CONTROLS, none ended (the traced build had ended on its fifth); the 4,001 frames the CPU's, with OpenGL
+  and with OpenGL ES, --gpu-check none differ on both; the run as quick as before (5.7 to 6.4 s, 6.0 to 6.3
+  before). Not tried: a device (all of them draw with OpenGL ES); whether issue 78's freeze on the Raspberry Pi 4
+  came from this as well.
+- **A network record's frame kept within its animation's** (issue 43, for 2.0.1): "the game will frequently crash
+  to desktop ... the moment the host selects START" (1.3.2, a Windows PC and a Steam Deck on a LAN), its log ending
+  "Game data read at DA01D9, where no asset has data". check_record (console/network.c) kept every number of a
+  record from the network within the game's tables but the car's frame, and race_cars.c / race_people.c read
+  sprite_animations[animation]->frames[frame]: a frame past the list (which ends with a null) read on and stopped
+  the game. Now check_record walks the animation's frames up to the record's and puts 0 where the list ended
+  before it. Checked: two headless games on the network (network_host.txt, network_join.txt, --real-time) 30 times,
+  and 30 times losing 60% of their datagrams (arcade-lan's loss, set in a throwaway build): none ended, none sent
+  such a frame (22 of the lossy 30 raced; START did not reach 8 in the script's time); a throwaway build putting
+  frame 200 into every record taken: both games ended with an access violation between frames 1500 and 1800, and
+  with the change raced on (frames 200, 3, 255); 5 clean pairs after it raced. Not found: what sent such a frame on
+  1.3.2.
+- 2.0.1: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.1.md: the
+  devices' makers, issue 78, SDL's vertex attributes and issue 43; the assets are 2.0.0's.
+- **The Switch's frames mixed by the CPU** (issue 81, for 2.0.2): on 2.0.1 two players' Switches ran the game
+  "visually closer to a rough ~15-30 FPS", "gpu pegged at 99%", where 1.4.4 and 1.4.5 (the CPU's video) were
+  smooth. Measured on Windows (RTX 3090, a race of arcade_niagara at 16:9 as the Switch's, glFinish around each
+  pass in a throwaway build): the GPU's layers 0.26 ms a frame, sprites 0.18, mixing 0.13, the picture to the
+  window 0.06; a Switch's GPU some 50 to 100 times slower takes 28 to 56 ms of a frame's 16.7. Not found why a
+  Raspberry Pi 4, a smaller GPU, keeps up (issue 78's player plays on it): devkitPro's Mesa for the Switch, maybe.
+  main.c sets cpu_mixer on the Switch, as --cpu-mixer does; SMOOTH stays on its GPU (gl_present.c). Checked on Eden
+  (the .nro, 150 s of the attract): 60 frames a second, a frame 6 to 10 ms of work (its video 2.9 to 4.6), as a 1.x
+  build there (5 to 8, its video 2.8 to 3.6); the log says no GPU mixing. Not tried: a Switch.
+- **CRT's look from its texture** (from issue 81's thread, for 2.0.2: "CRT Video mode is now pretty laggy on a PI4"):
+  2.0's presentation shader worked the look out for every pixel of the window, a sine among it; 1.4.5's was a
+  texture made once (make_crt_overlay) and drawn over the picture. gl_present.c's shader now reads that texture, on
+  the second texture unit, nearest, at the pixel's place in the picture (turned with it), red and blue swapped as
+  the picture's on OpenGL ES; gl_present_draw takes it, and draws nothing for CRT without it (the window port's
+  own way then). Checked on Windows, a race frame of arcade_niagara at 960 x 672 read back from the window: the
+  new CRT within 1 of 255 of 2.0.1's in every pixel (97% the same) with OpenGL, within 2 with OpenGL ES, within 1
+  of SDL's own drawing of the texture over the picture (2.0.1's: 2); SMOOTH the same in every pixel. Not tried: a
+  Raspberry Pi 4.
+- 2.0.2: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.2.md: issue 81's
+  Switch and CRT; the assets are 2.0.0's.
+- **BAD BOY's ending** (issue 83, after 2.0.2: a crash to the desktop shortly after the finish line with BAD BOY): the
+  goal's actors start in depth layer 200 (goal_actor_scripts), past the 200 layers; one of BAD BOY's winning ending
+  (animation 36F) is drawn there on the screen, and on the board that layer's list is the bytes of route_map_signals.
+  2.0's host parts stopped the game (exit 3, no host part for the state's byte D800) on any route. Fixed in the
+  decompilation (outrunners-decomp cde9ca5: screen depth_layers is 201 records over route_map_signals) and merged;
+  the arcade's route_21 (BAD BOY by the right) is MAME's picture and sound. The console's headless takes
+  --autopilot-from FRAME (the script's wheel on the car select before it); tests/console/arcade_bad_boy*.txt run
+  ARCADE with BAD BOY past its ending. Not tried: a Raspberry Pi 4.
+- 2.0.3: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.3.md: issue 83's
+  BAD BOY; the assets are 2.0.0's.
+- **CRT SOFT** (issue 82: CRT's look too heavy for some, its values wanted in the .ini): OPTIONS > VIDEO's fifth,
+  CRT's overlay (make_crt_overlay) with crt_looks[1], lighter (scanlines 25, mask 92, vignette 10 of 100), those three
+  read from and written to outrunners.ini (crt_soft_scanlines, crt_soft_mask, crt_soft_vignette, 0 to 100); CRT as it
+  was. Checked on Windows, the window's attract captured: CRT SOFT lighter than CRT, and at 0, 100, 0 SMOOTH's clean
+  picture. Not tried: the devices.
+- 2.0.4: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.4.md: issue 82's
+  CRT SOFT; the assets are 2.0.0's.
+
 ## To do
 
 - 32:9 (issue 44): for one player it would need each stage's scenery drawn further out than the game places
@@ -872,18 +1227,19 @@ merged here; this repository adds console/, the ports and their documents.
   pressing START on the route map or the ranking after ARCADE's race (the fades smooth, frame by frame);
   the player to say which screen.
 
-- FULL's and REVERSE's background changes where the view turns the other way than the background's pages
-  were drawn for (the fork's branch road the player takes): the turn's set keeps the swaps out of sight
-  (31-10), but the page that joins the two backgrounds is drawn for the other column, so the view comes back
-  over a cut and the game's last swap changes the picture in sight (FULL's stage 1 at frame 7087 of
-  tests/console/full.txt: San Francisco's skyline gone in a frame, 4:3 and WIDE). Without the joining page
-  there (the column out of sight straight to the new one's) one edge would cross the view instead. The cut
-  at 7087 is also the change's first step: a route's change from a stage to one the game never comes to
-  from it (FULL's 1 to 2) takes the background of the game's way there (0 to 2), whose first pages are
-  another stage's, not the one left. No page in the ROM joins the two; keeping the old pages in sight
-  instead would show them in the new background's colours.
-- The network on a network shared with strangers: a room's code to join it (today a device on the same local
-  network can fill a room with JOINs or speak for a member it overhears).
+- **The video on the GPU** (Sebas, 19-12-2026: "enviar a hardware video y sonido", "para fijar fps en todos
+  lados"; his choice, OpenGL ES 3 of the port's own, so that the Switch and the Anbernic use theirs): the Switch's
+  four players' screens and the handhelds without frames left out (the R36S's ORUNNERS_FRAMESKIP). The CPU's
+  video stays the reference (the hashes, the headless), and the GPU's picture is read back and compared with it,
+  pixel for pixel, on tests/console. In SDL's own GL context as gl_present.c (OpenGL ES 3.0, GLSL ES 3.00; GL
+  3.0, GLSL 1.30: integer textures and bits; SDL's GLES 2 renderer keeps a higher major asked for before it).
+  Done (19-12-2026: above): the mixer, the layers, the sprites, the handhelds' SDL 2; the R36S without
+  ORUNNERS_FRAMESKIP (Sebas: "Frameskip 0"), every frame drawn. Left: tried on the devices (the R36S at 60 a
+  second with every frame: if not, its pace log measured and the slow part made faster), the Switch's four screens. Not on the
+  Raspberry Pi 3 (OpenGL ES 2 alone) nor Apple's systems (Metal).
+- The handhelds' SDL 2 with SMOOTH's and CRT's shader (a texture its renderer is given to bind stays in its
+  cache). (Sebas, 19-12-2026: the filters as they are, on the GPU; no curved screen.)
+- VSYNC's screen pace on a 60 Hz screen (a TV, the Switch, a Raspberry Pi): smooth, and the sound's queue.
 - The network: checked between devices (Android's multicast lock on a phone that dropped the beacons; the
   Switch, the Steam Deck) (issue 34).
 - (done after 1.0) The decompilation's new version merged (2b4e7a0: the game's state as one structure, C

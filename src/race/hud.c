@@ -3,7 +3,7 @@
  *    Description: the race's display: the rev meter, the speedometer, the gear, the place, the lap timer, the time left, the stage and goal messages, the race result, the checkpoint board
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -62,7 +62,7 @@ void speedometer_update(void)
 		animation_start(animation);
 		return;
 	case 1:
-		speed_kmh = OBJECT(player_car->object)->player_car.speed;
+		speed_kmh = host_of(player_car)->object->player_car.speed;
 		screen->shown_speed = speed_kmh;
 		if (speed_kmh != 0u)
 		{
@@ -155,13 +155,13 @@ void gear_indicator_update(void)
 		}
 		if ((buttons_pressed & 0x20u) != 0u && gear != 0u)
 		{
-			old_ratio = CAR_GEAR_RATIOS(player_car->gear_ratios)[(int32_t)gear];
+			old_ratio = host_of(player_car)->gear_ratios[(int32_t)gear];
 			gear = (uint8_t)(gear - 1u);
-			if (divide_u32(player_car->revs * old_ratio, CAR_GEAR_RATIOS(player_car->gear_ratios)[(int32_t)gear]) >= 0xFFFFu)
+			if (divide_u32(player_car->revs * old_ratio, host_of(player_car)->gear_ratios[(int32_t)gear]) >= 0xFFFFu)
 				player_car->shift_spin = 0x1Eu;
 		}
 		player_car->gear = gear;
-		player_car->gear_ratio = CAR_GEAR_RATIOS(player_car->gear_ratios)[(int32_t)gear];
+		player_car->gear_ratio = host_of(player_car)->gear_ratios[(int32_t)gear];
 		current_object->frame = gear;
 		if (gear == top_gear_then_frames)
 		{
@@ -179,7 +179,7 @@ void gear_indicator_update(void)
 				current_object->gear_indicator.hint_started = 0xFFu;
 				object = start_object();
 				object->handler = FUNCTION_shift_up_hint_update;
-				object->shift_up_hint.indicator = address_of(current_object);
+				host_of(object)->shift_up_hint.indicator = current_object;
 				object->shift_up_hint.gear = gear;
 			}
 		}
@@ -218,8 +218,8 @@ void shift_up_hint_update(void)
 		{
 			current_object->flags = 0u;
 			current_object->flags_high = 0u;
-			OBJECT(current_object->shift_up_hint.indicator)->gear_indicator.hint_started = 0u;
-			OBJECT(current_object->shift_up_hint.indicator)->gear_indicator.redline_frames = 0u;
+			host_of(current_object)->shift_up_hint.indicator->gear_indicator.hint_started = 0u;
+			host_of(current_object)->shift_up_hint.indicator->gear_indicator.redline_frames = 0u;
 			return;
 		}
 		blink = (uint8_t)(current_object->shift_up_hint.blink + 1u);
@@ -251,14 +251,14 @@ void place_count_update(void)
 		if (current_object->place_count.place != initial_place)
 		{
 			current_object->place_count.place = initial_place;
-			object = pointer_to(current_object->place_count.number);
+			object = host_of(current_object)->place_count.number;
 			object->place_number.place = initial_place;
 			object->state = 2u;
 		}
 		draw_object(initial_place);
 		return;
 	}
-	racer_count = RACE(screen->host_record)->racer_count;
+	racer_count = host_of(screen)->host_record->racer_count;
 	count_frame = (uint8_t)(racer_count - 1u);
 	if (racer_count == 1u)
 	{
@@ -279,13 +279,13 @@ void place_count_update(void)
 	object = start_object();
 	object->handler = FUNCTION_place_number_update;
 	object->place_number.place = place;
-	current_object->place_count.number = address_of(object);
+	host_of(current_object)->place_count.number = object;
 	current_object->state++;
 	initial_place = screen->place;
 	if (current_object->place_count.place != initial_place)
 	{
 		current_object->place_count.place = initial_place;
-		object = pointer_to(current_object->place_count.number);
+		object = host_of(current_object)->place_count.number;
 		object->place_number.place = initial_place;
 		object->state = 2u;
 	}
@@ -394,8 +394,10 @@ void place_number_update(void)
    time. */
 void lap_timer_update(void)
 {
-	uint32_t animation = 0, checkpoint_time = 0, checkpoints = 0, lap_time = 0, player = 0, text = 0, time_text = 0;
+	uint32_t animation = 0, checkpoint_time = 0, checkpoints = 0, lap_time = 0, player = 0;
 	struct object *object = NULL;
+	uint8_t *time_text = NULL;
+	struct time_text *text = NULL;
 	uint16_t split_frames = 0;
 
 	switch (current_object->state)
@@ -409,10 +411,10 @@ void lap_timer_update(void)
 		current_object->y = 0x16u;
 		animation_start(animation);
 		object = current_object;
-		object->lap_timer.text_x = 0xF8u;
-		object->lap_timer.text_y = 0xEu;
-		object->lap_timer.text_attribute = 0x90u;
-		current_object->lap_timer.checkpoints = RACE(screen->race_copy)->state.stage_count;
+		object->lap_timer.text.x = 0xF8u;
+		object->lap_timer.text.y = 0xEu;
+		object->lap_timer.text.attribute = 0x90u;
+		current_object->lap_timer.checkpoints = host_of(screen)->race_copy->state.stage_count;
 		current_object->state++;
 		return;
 	case 2:
@@ -420,18 +422,18 @@ void lap_timer_update(void)
 		current_object->lap_timer.split_frames = split_frames - 1u;
 		if (split_frames != 1u)
 		{
-			text = address_of(current_object) + 0x80u;
-			draw_text(rom_pointer(text));
+			text = &current_object->lap_timer.text;
+			draw_text(text->x, text->y, text->attribute, text->characters);
 			draw_object(lap_time);
 			return;
 		}
-		current_object->lap_timer.text_attribute = 0x90u;
+		current_object->lap_timer.text.attribute = 0x90u;
 		current_object->state--;
 	case 1:
 		for (;;)
 		{
-			text = address_of(current_object) + 0x80u;
-			time_text = text + 6u;
+			text = &current_object->lap_timer.text;
+			time_text = &text->characters[0];
 			player = screen->player;
 			checkpoints = screen->progress.checkpoints_passed[(int32_t)player];
 			if (current_object->lap_timer.checkpoints == checkpoints)
@@ -445,29 +447,29 @@ void lap_timer_update(void)
 			player_car->checkpoint_time = lap_time;
 			lap_time -= checkpoint_time;
 			time_to_text(lap_time, time_text);
-			current_object->lap_timer.text_attribute = 0xB0u;
+			current_object->lap_timer.text.attribute = 0xB0u;
 			current_object->lap_timer.split_frames = 0xB4u;
-			io_write8(EVENT_CODE, screen->index * 2u + (~screen->current_stage_level & 1u) + 8u);
+			device_write8(EVENT_CODE, screen->index * 2u + (~screen->current_stage_level & 1u) + 8u);
 			split_frames = current_object->lap_timer.split_frames;
 			current_object->lap_timer.split_frames = split_frames - 1u;
 			if (split_frames != 1u)
 			{
-				text = address_of(current_object) + 0x80u;
-				draw_text(rom_pointer(text));
+				text = &current_object->lap_timer.text;
+				draw_text(text->x, text->y, text->attribute, text->characters);
 				draw_object(lap_time);
 				return;
 			}
-			current_object->lap_timer.text_attribute = 0x90u;
+			current_object->lap_timer.text.attribute = 0x90u;
 			current_object->state--;
 		}
 		lap_time = player_car->race_time / 0xAu - player_car->checkpoint_time;
 		time_to_text(lap_time, time_text);
-		draw_text(rom_pointer(text));
+		draw_text(text->x, text->y, text->attribute, text->characters);
 		draw_object(lap_time);
 		return;
 	case 3:
-		text = address_of(current_object) + 0x80u;
-		draw_text(rom_pointer(text));
+		text = &current_object->lap_timer.text;
+		draw_text(text->x, text->y, text->attribute, text->characters);
 		draw_object(lap_time);
 		return;
 	}
@@ -498,10 +500,10 @@ void stage_indicator_start(void)
    route_stage_level: PRE-STAGE, 1 to 4, FINAL STAGE) and the label itself. */
 void CONSOLE_ORIGINAL(stage_indicator_draw)(void)
 {
-	uint32_t text = 0;
+	const struct sprite_text_record *text = NULL;
 
 	text = stage_level_texts[screen->route_stage_level];
-	draw_text(rom_pointer(text));
+	draw_text(text->x, text->y, text->attribute, text->characters);
 	draw_object(0u);
 }
 
@@ -528,7 +530,7 @@ void start_message_update(void)
 		dj_message = (uint8_t)(0x21u + screen->car_number);
 		start_dj_message((uint8_t)dj_message);
 		current_object->state++;
-		if (OBJECT(player_car->object)->player_car.timer != 0x1Eu)
+		if (host_of(player_car)->object->player_car.timer != 0x1Eu)
 		{
 			draw_object(dj_message);
 			return;
@@ -541,7 +543,7 @@ void start_message_update(void)
 		current_object->state++;
 		break;
 	case 1:
-		if (OBJECT(player_car->object)->player_car.timer != 0x1Eu)
+		if (host_of(player_car)->object->player_car.timer != 0x1Eu)
 		{
 			draw_object(dj_message);
 			return;
@@ -566,7 +568,7 @@ void start_message_update(void)
 		draw_object(dj_message);
 		return;
 	}
-	if (OBJECT(player_car->object)->player_car.timer != 0u)
+	if (host_of(player_car)->object->player_car.timer != 0u)
 	{
 		draw_object(dj_message);
 		return;
@@ -601,7 +603,7 @@ void time_left_display_update(void)
 	switch (current_object->state)
 	{
 	case 0:
-		time_left = RACE(screen->host_record)->state.time_left;
+		time_left = host_of(screen)->host_record->state.time_left;
 		if (time_left == 0u)
 			return;
 		player_car->time_left = time_left;
@@ -609,30 +611,30 @@ void time_left_display_update(void)
 		time_digits_start();
 		return;
 	case 1:
-		if (OBJECT(player_car->object)->state != 1u)
+		if (host_of(player_car)->object->state != 1u)
 		{
 			current_object->state++;
 			time_left_display_check_extension();
-			if (RACE(screen->race_copy)->state.finished == 0u)
-				player_car->time_left = RACE(screen->host_record)->state.time_left;
+			if (host_of(screen)->race_copy->state.finished == 0u)
+				player_car->time_left = host_of(screen)->host_record->state.time_left;
 		}
 		break;
 	case 2:
 		time_left_display_check_extension();
-		if (RACE(screen->race_copy)->state.finished == 0u)
-			player_car->time_left = RACE(screen->host_record)->state.time_left;
+		if (host_of(screen)->race_copy->state.finished == 0u)
+			player_car->time_left = host_of(screen)->host_record->state.time_left;
 		break;
 	case 3:
 		time_left_display_check_extension();
-		shown_time = RACE(screen->host_record)->state.time_left;
+		shown_time = host_of(screen)->host_record->state.time_left;
 		if (shown_time != 0u)
 		{
 			player_car->time_left = shown_time;
 			current_object->state--;
 			player_car->time_up = 0u;
-			OBJECT(player_car->object)->state = 2u;
-			OBJECT(player_car->object)->player_car.step = 0u;
-			OBJECT(player_car->object)->player_car.state_high = 0u;
+			host_of(player_car)->object->state = 2u;
+			host_of(player_car)->object->player_car.step = 0u;
+			host_of(player_car)->object->player_car.state_high = 0u;
 		}
 		shown_time = binary_to_bcd(shown_time);
 		time_digits_draw(shown_time);
@@ -644,15 +646,15 @@ void time_left_display_update(void)
 		current_object->state++;
 		player_car->time_up = 0xFFu;
 		time_left_display_check_extension();
-		shown_time = RACE(screen->host_record)->state.time_left;
+		shown_time = host_of(screen)->host_record->state.time_left;
 		if (shown_time != 0u)
 		{
 			player_car->time_left = shown_time;
 			current_object->state--;
 			player_car->time_up = 0u;
-			OBJECT(player_car->object)->state = 2u;
-			OBJECT(player_car->object)->player_car.step = 0u;
-			OBJECT(player_car->object)->player_car.state_high = 0u;
+			host_of(player_car)->object->state = 2u;
+			host_of(player_car)->object->player_car.step = 0u;
+			host_of(player_car)->object->player_car.state_high = 0u;
 		}
 		shown_time = binary_to_bcd(shown_time);
 		time_digits_draw(shown_time);
@@ -671,18 +673,18 @@ void time_digits_start(void)
 	struct object *object = NULL;
 
 	object = current_object;
-	object->time_digits.units_flip = 1;
-	object->time_digits.units_digit = 0u;
-	object->time_digits.units_width = 0x40u;
-	object->time_digits.units_remaining = 0u;
-	object->time_digits.tens_flip = 1;
-	object->time_digits.tens_digit = 0u;
-	object->time_digits.tens_width = 0x40u;
-	object->time_digits.tens_remaining = 0u;
-	object->time_digits.hundreds_flip = 1;
-	object->time_digits.hundreds_digit = 0u;
-	object->time_digits.hundreds_width = 0x40u;
-	object->time_digits.hundreds_remaining = 0u;
+	object->time_digits.digits[0].flip = 1;
+	object->time_digits.digits[0].digit = 0u;
+	object->time_digits.digits[0].width = 0x40u;
+	object->time_digits.digits[0].remaining = 0u;
+	object->time_digits.digits[1].flip = 1;
+	object->time_digits.digits[1].digit = 0u;
+	object->time_digits.digits[1].width = 0x40u;
+	object->time_digits.digits[1].remaining = 0u;
+	object->time_digits.digits[2].flip = 1;
+	object->time_digits.digits[2].digit = 0u;
+	object->time_digits.digits[2].width = 0x40u;
+	object->time_digits.digits[2].remaining = 0u;
 	current_object->depth_layer = 0x19Eu;
 	current_object->draw_mode = 0u;
 	animation = TIME_DIGITS;
@@ -699,38 +701,38 @@ void time_digits_draw(uint32_t digits)
 	uint32_t negative = 0;
 	uint8_t digit = 0, shown_digit = 0;
 	uint16_t flip_width = 0;
-	uint32_t digit_record = 0, digits_left = 0, remaining_digits = 0;
-	uint32_t saved_digits = 0, saved_digit_record = 0, saved_digits_left = 0;
+	uint32_t digits_left = 0, remaining_digits = 0;
+	struct time_digit *digit_record = NULL;
+	struct time_digit *saved_digit_record = NULL;
+	uint32_t saved_digits = 0, saved_digits_left = 0;
 	uint8_t flip = 0;
 	uint16_t closing_width = 0;
 
 	current_object->x = current_object->time_digits.units_x;
-	digit_record = address_of(current_object) + 0x80u;
+	digit_record = &current_object->time_digits.digits[0];
 	digits_left = 3u;
 	for (;;)
 	{
 		digit = digits & 0xFu;
-		flip = TIME_DIGIT(digit_record)->flip;
+		flip = digit_record->flip;
 		negative = flip >> 7;
+		shown_digit = digit_record->digit;
+		flip_width = digit_record->width;
 		digit_record++;
-		shown_digit = TIME_DIGIT(digit_record - 0x1u)->digit;
-		digit_record++;
-		flip_width = TIME_DIGIT(digit_record - 0x2u)->width;
-		digit_record += 6u;
 		remaining_digits = digits;
 		if (flip != 0u)
 		{
 			if (negative == 0u)
 			{
-				remaining_digits = TIME_DIGIT(digit_record - 0x8u)->remaining;
+				remaining_digits = digit_record[-1].remaining;
 				closing_width = flip_width;
 				flip_width = (uint16_t)(closing_width - 0x40u);
-				TIME_DIGIT(digit_record - 0x8u)->width = flip_width;
+				digit_record[-1].width = flip_width;
 				if (closing_width == 0x40u)
 				{
-					TIME_DIGIT(digit_record - 0x8u)->flip = -1;
-					TIME_DIGIT(digit_record - 0x8u)->digit = digit;
-					TIME_DIGIT(digit_record - 0x8u)->remaining = digits;
+					digit_record[-1].flip = -1;
+					digit_record[-1].digit = digit;
+					digit_record[-1].remaining = digits;
 					digits = digits >> 4;
 					current_object->x -= 0x12u;
 					digits_left--;
@@ -742,23 +744,23 @@ void time_digits_draw(uint32_t digits)
 			else
 			{
 				flip_width += 0x40u;
-				TIME_DIGIT(digit_record - 0x8u)->width = flip_width;
+				digit_record[-1].width = flip_width;
 				if ((uint8_t)flip_width == 0u)
-					TIME_DIGIT(digit_record - 0x8u)->flip = 0;
+					digit_record[-1].flip = 0;
 			}
 		}
 		else if (shown_digit != digit)
 		{
-			TIME_DIGIT(digit_record - 0x8u)->flip = 1;
-			remaining_digits = TIME_DIGIT(digit_record - 0x8u)->remaining;
+			digit_record[-1].flip = 1;
+			remaining_digits = digit_record[-1].remaining;
 			closing_width = flip_width;
 			flip_width = (uint16_t)(closing_width - 0x40u);
-			TIME_DIGIT(digit_record - 0x8u)->width = flip_width;
+			digit_record[-1].width = flip_width;
 			if (closing_width == 0x40u)
 			{
-				TIME_DIGIT(digit_record - 0x8u)->flip = -1;
-				TIME_DIGIT(digit_record - 0x8u)->digit = digit;
-				TIME_DIGIT(digit_record - 0x8u)->remaining = digits;
+				digit_record[-1].flip = -1;
+				digit_record[-1].digit = digit;
+				digit_record[-1].remaining = digits;
 				digits = digits >> 4;
 				current_object->x -= 0x12u;
 				digits_left--;
@@ -802,12 +804,11 @@ void time_left_display_check_extension(void)
 }
 
 /* Sets up the EXTEND TIME message under the time (animation 33) for 90 frames, blinks one of the
-   screen's cabinet lamps 16 times (bytes C1-C3 of its entry at checkpoint_lamp), then
+   screen's cabinet lamps 16 times (the blinks, period and timer of its record of checkpoint_lamps), then
    extend_time_message_blink. */
 void extend_time_message_start(void)
 {
-	uint32_t animation = 0;
-	struct screen_lamps *lamp = NULL;
+	uint32_t animation = 0, seat = 0;
 
 	current_object->draw_mode = 8u;
 	current_object->depth_layer = 0x19Fu;
@@ -819,10 +820,10 @@ void extend_time_message_start(void)
 	current_object->extend_time_message.frames = 0x5Au;
 	current_object->extend_time_message.blink = 0u;
 	current_object->handler = FUNCTION_extend_time_message_blink;
-	lamp = pointer_to(GAME_VARIABLES + screen->index * 4u);
-	lamp->checkpoint_timer = 1u;
-	lamp->checkpoint_period = 0x10u;
-	lamp->checkpoint_blinks = 0x10u;
+	seat = screen->index;
+	game->checkpoint_lamps[seat].timer = 1u;
+	game->checkpoint_lamps[seat].period = 0x10u;
+	game->checkpoint_lamps[seat].blinks = 0x10u;
 	extend_time_message_blink();
 }
 
@@ -890,8 +891,11 @@ void goal_update(void)
 {
 	uint8_t dj_message = 0;
 	uint16_t sound_code = 0;
-	uint32_t animation = 0, finish_time = 0, object = 0, song_title = 0, text = 0;
-	struct object *result_object = NULL;
+	uint32_t animation = 0, finish_time = 0;
+	struct object *object = NULL, *result_object = NULL;
+	const struct song_title_record *song_title = NULL;
+	const struct sprite_text_record *text = NULL;
+	struct time_text *time_text = NULL;
 	uint16_t timer = 0, title_timer = 0, result_timer = 0, show_timer = 0;
 
 	switch (current_object->state)
@@ -902,7 +906,7 @@ void goal_update(void)
 		player_car->at_goal = 0xFFu;
 		current_object->state++;
 	case 1:
-		if (RACE(screen->race)->state.finished == 0u)
+		if (host_of(screen)->race->state.finished == 0u)
 			return;
 		player_car->at_goal = 0xFFu;
 		current_object->draw_mode = 8u;
@@ -912,15 +916,12 @@ void goal_update(void)
 		current_object->palette = 0x4Cu;
 		current_object->x = 0xA0u;
 		current_object->y = 0x90u;
-		object = address_of(current_object) + 0x80u;
-		OBJECT(object - 0x80u)->goal.text_x = 0xB0u;
-		object += 2u;
-		OBJECT(object - 0x82u)->goal.text_y = 0x30u;
-		object += 2u;
-		OBJECT(object - 0x84u)->goal.text_attribute = 0x90u;
+		object = current_object;
+		object->goal.text.x = 0xB0u;
+		object->goal.text.y = 0x30u;
+		object->goal.text.attribute = 0x90u;
 		finish_time = screen->progress.checkpoint_times_by_player[screen->player + 0x28u];
-		object += 2u;
-		time_to_text(finish_time, object);
+		time_to_text(finish_time, &object->goal.text.characters[0]);
 		dj_message = 0x34u;
 		if (screen->place != 0u)
 			dj_message = 0x35u;
@@ -955,20 +956,20 @@ void goal_update(void)
 			return;
 		}
 		draw_object(sound_code);
-		text = total_time_text_ADDRESS;
-		draw_text(rom_pointer(text));
-		text = address_of(current_object) + 0x80u;
-		draw_text(rom_pointer(text));
+		text = total_time_text;
+		draw_text(text->x, text->y, text->attribute, text->characters);
+		time_text = &current_object->goal.text;
+		draw_text(time_text->x, time_text->y, time_text->attribute, time_text->characters);
 		return;
 	case 5:
 		result_timer = current_object->goal.timer;
 		current_object->goal.timer = result_timer - 1u;
 		if (result_timer != 1u)
 		{
-			text = total_time_text_ADDRESS;
-			draw_text(rom_pointer(text));
-			text = address_of(current_object) + 0x80u;
-			draw_text(rom_pointer(text));
+			text = total_time_text;
+			draw_text(text->x, text->y, text->attribute, text->characters);
+			time_text = &current_object->goal.text;
+			draw_text(time_text->x, time_text->y, time_text->attribute, time_text->characters);
 			return;
 		}
 		current_object->flags = 0u;
@@ -979,17 +980,17 @@ void goal_update(void)
 	if (show_timer != 1u)
 	{
 		draw_object(sound_code);
-		text = total_time_text_ADDRESS;
-		draw_text(rom_pointer(text));
-		text = address_of(current_object) + 0x80u;
-		draw_text(rom_pointer(text));
+		text = total_time_text;
+		draw_text(text->x, text->y, text->attribute, text->characters);
+		time_text = &current_object->goal.text;
+		draw_text(time_text->x, time_text->y, time_text->attribute, time_text->characters);
 		return;
 	}
-	song_title = dream_flying_song_title_ADDRESS;
+	song_title = dream_flying_song_title;
 	start_song_title(song_title);
 	sound_code = 0x10u;
 	request_sound((uint8_t)sound_code);
-	if (RACE(screen->host_record)->racer_count != 1u)
+	if (host_of(screen)->host_record->racer_count != 1u)
 	{
 		result_object = start_object();
 		result_object->handler = FUNCTION_race_result_start;
@@ -1005,10 +1006,10 @@ void goal_update(void)
 		return;
 	}
 	draw_object(sound_code);
-	text = total_time_text_ADDRESS;
-	draw_text(rom_pointer(text));
-	text = address_of(current_object) + 0x80u;
-	draw_text(rom_pointer(text));
+	text = total_time_text;
+	draw_text(text->x, text->y, text->attribute, text->characters);
+	time_text = &current_object->goal.text;
+	draw_text(time_text->x, time_text->y, time_text->attribute, time_text->characters);
 }
 
 /* With two players, the result at the end of the race: the screen's place in big letters (animation 2F8:
@@ -1112,8 +1113,9 @@ void branch_arrow_update(void)
 {
 	uint8_t dj_message = 0;
 	uint16_t new_scale = 0, new_y = 0;
-	uint32_t animation = 0, lcd_text = 0, palette = 0;
+	uint32_t animation = 0, palette = 0;
 	const int16_t *palette_list = NULL;
+	const uint8_t *lcd_text = NULL;
 
 	switch (current_object->state)
 	{
@@ -1124,19 +1126,19 @@ void branch_arrow_update(void)
 		start_dj_message_if_quiet(dj_message);
 		current_object->draw_mode = 8u;
 		current_object->depth_layer = 0x19Du;
-		lcd_text = check_point_lcd_text_branch_0_ADDRESS;
+		lcd_text = check_point_lcd_text_branch_0;
 		animation = BRANCH_ARROW_LEFT;
 		if (player_car->branch != 0u)
 		{
-			lcd_text = check_point_lcd_text_branch_1_ADDRESS;
+			lcd_text = check_point_lcd_text_branch_1;
 			animation = BRANCH_ARROW_RIGHT;
 		}
-		screen->lcd_scroll_request = lcd_text;
+		host_of(screen)->lcd_scroll_request = lcd_text;
 		animation_start(animation);
 		current_object->x = 0xA0u;
 		current_object->y = 0xD0u;
-		current_object->branch_arrow.palette_list = branch_arrow_palette_steps_ADDRESS;
-		current_object->branch_arrow.leave_segment = RACE(screen->race_copy)->state.segment + 0x39u;
+		host_of(current_object)->branch_arrow.palette_list = branch_arrow_palette_steps;
+		current_object->branch_arrow.leave_segment = host_of(screen)->race_copy->state.segment + 0x39u;
 		current_object->state++;
 	case 1:
 		if (player_car->race_over != 0u)
@@ -1144,19 +1146,19 @@ void branch_arrow_update(void)
 			current_object->flags = 0u;
 			return;
 		}
-		if ((int16_t)RACE(screen->race_copy)->state.segment < (int16_t)current_object->branch_arrow.leave_segment)
+		if ((int16_t)host_of(screen)->race_copy->state.segment < (int16_t)current_object->branch_arrow.leave_segment)
 		{
-			palette_list = rom_pointer(current_object->branch_arrow.palette_list);
+			palette_list = host_of(current_object)->branch_arrow.palette_list;
 			palette = palette_list[0];
 			palette_list++;
 			if ((int16_t)palette < 0)
 			{
-				palette_list = rom_pointer(address_of(palette_list) + palette);
+				palette_list -= (0u - palette) / 2u;
 				palette = (uint16_t)palette_list[0];
 				palette_list++;
 			}
 			current_object->palette = palette;
-			current_object->branch_arrow.palette_list = address_of(palette_list);
+			host_of(current_object)->branch_arrow.palette_list = palette_list;
 			draw_object(palette);
 			return;
 		}
@@ -1176,17 +1178,17 @@ void branch_arrow_update(void)
 	new_scale = (uint16_t)(current_object->width_scale + 6u);
 	current_object->width_scale = new_scale;
 	current_object->height_scale = new_scale;
-	palette_list = rom_pointer(current_object->branch_arrow.palette_list);
+	palette_list = host_of(current_object)->branch_arrow.palette_list;
 	palette = palette_list[0];
 	palette_list++;
 	if ((int16_t)palette < 0)
 	{
-		palette_list = rom_pointer(address_of(palette_list) + palette);
+		palette_list -= (0u - palette) / 2u;
 		palette = (uint16_t)palette_list[0];
 		palette_list++;
 	}
 	current_object->palette = palette;
-	current_object->branch_arrow.palette_list = address_of(palette_list);
+	host_of(current_object)->branch_arrow.palette_list = palette_list;
 	draw_object(palette);
 }
 
@@ -1201,32 +1203,33 @@ void checkpoint_board_update(void)
 {
 	uint8_t checkpoints_passed = 0;
 	uint16_t row_offset = 0;
-	uint32_t blink_on = 0, checkpoint = 0, leave_segment = 0, player = 0, race = 0, racer = 0, racers_left = 0, row_player = 0, row_time = 0, screen_player = 0;
+	uint32_t blink_on = 0, checkpoint = 0, leave_segment = 0, player = 0, racer = 0, racers_left = 0, row_player = 0, row_time = 0, screen_player = 0;
 	uint8_t *checkpoint_count = NULL;
 	struct object *object = NULL;
+	uint8_t *race = NULL;
 	uint8_t blink_timer = 0, rows_left = 0;
 	uint16_t gap = 0, offset_before = 0;
 
 	switch (current_object->state)
 	{
 	case 0:
-		race = screen->host_record + 0x1Fu;
-		racers_left = RACE(race - 0x1Fu)->racer_count;
+		race = &host_of(screen)->host_record->racer_count;
+		racers_left = race[0];
 		race++;
 		do
 		{
-			racer = RACE_ORDER_PLAYERS(race)[0];
+			racer = race[0];
 			current_object->checkpoint_board.car_sprites[(int32_t)racer] = checkpoint_board_car_sprites[(uint8_t)(game->race_copies[racer].state.car_choice_and_model >> 8u)];
 			race++;
 			racers_left--;
 		} while (racers_left != 0u);
-		checkpoint_count = pointer_to(address_of(screen) + 0x480u + screen->player);
+		checkpoint_count = &screen->progress.checkpoints_passed[screen->player];
 		current_object->checkpoint_board.checkpoints_seen = checkpoint_count[0];
-		current_object->checkpoint_board.checkpoint_count = address_of(checkpoint_count);
+		host_of(current_object)->checkpoint_board.checkpoint_count = checkpoint_count;
 		current_object->checkpoint_board.rows_shown = 0u;
 		current_object->state++;
 	case 1:
-		checkpoints_passed = CHECKPOINT_COUNTS(current_object->checkpoint_board.checkpoint_count)[0];
+		checkpoints_passed = host_of(current_object)->checkpoint_board.checkpoint_count[0];
 		if (current_object->checkpoint_board.checkpoints_seen == checkpoints_passed)
 			return;
 		current_object->checkpoint_board.checkpoints_seen = checkpoints_passed;
@@ -1240,10 +1243,10 @@ void checkpoint_board_update(void)
 	checkpoint = current_object->checkpoint_board.checkpoint;
 	current_object->checkpoint_board.row = 0u;
 	current_object->checkpoint_board.rows_left = screen->progress.checkpoint_passes[(int32_t)checkpoint];
-	current_object->checkpoint_board.passing_order = address_of(screen) + 0x390u + checkpoint * 2u * 4u;
+	host_of(current_object)->checkpoint_board.passing_order = &screen->progress.checkpoint_order[checkpoint * 2u * 4u];
 	do
 	{
-		row_player = CHECKPOINT_PASS(current_object->checkpoint_board.passing_order)->player;
+		row_player = host_of(current_object)->checkpoint_board.passing_order[0];
 		switch (current_object->checkpoint_board.row_steps[(int32_t)row_player])
 		{
 		case 0:
@@ -1356,13 +1359,13 @@ void checkpoint_board_update(void)
 		case 4:
 			break;
 		}
-		current_object->checkpoint_board.passing_order++;
+		host_of(current_object)->checkpoint_board.passing_order++;
 		current_object->checkpoint_board.row++;
 		rows_left = current_object->checkpoint_board.rows_left;
 		current_object->checkpoint_board.rows_left = rows_left - 1u;
 	} while (rows_left != 1u);
 	leave_segment = current_object->checkpoint_board.leave_segment;
-	if (leave_segment != 0u && (int16_t)leave_segment <= (int16_t)RACE(screen->race_copy)->state.segment)
+	if (leave_segment != 0u && (int16_t)leave_segment <= (int16_t)host_of(screen)->race_copy->state.segment)
 		current_object->checkpoint_board.leave_segment = 0u;
 	if (current_object->checkpoint_board.rows_shown == 0u)
 	{
@@ -1383,12 +1386,13 @@ void checkpoint_board_update(void)
    time text (draw_text_at; another colour after the first row) and, after the first, BEHIND. */
 void checkpoint_board_draw_row(uint32_t player)
 {
-	uint16_t row_x = 0, text_attribute = 0;
-	uint32_t animation = 0, row = 0, row_x_2 = 0, text_x = 0, time_text = 0;
+	uint16_t row_x = 0, text_attribute = 0, text_x = 0, text_y = 0;
+	uint32_t animation = 0, row = 0, row_x_2 = 0;
 	uint32_t *car_sprite = NULL;
 	const struct checkpoint_board_place *place = NULL;
+	uint8_t *time_text = NULL;
 
-	place = rom_pointer(checkpoint_board_number_places_ADDRESS + current_object->checkpoint_board.row * 4u);
+	place = &checkpoint_board_number_places[current_object->checkpoint_board.row];
 	current_object->x = place->x + current_object->checkpoint_board.row_offsets[(int32_t)player];
 	current_object->y = place->y;
 	animation = checkpoint_board_number_animations[world->car_numbers[player]];
@@ -1397,10 +1401,10 @@ void checkpoint_board_draw_row(uint32_t player)
 	current_object->draw_mode = 8u;
 	animation_start(animation);
 	draw_object(0u);
-	place = rom_pointer(checkpoint_board_car_places_ADDRESS + current_object->checkpoint_board.row * 4u);
+	place = &checkpoint_board_car_places[current_object->checkpoint_board.row];
 	current_object->x = place->x + current_object->checkpoint_board.row_offsets[(int32_t)player];
 	current_object->y = place->y;
-	car_sprite = pointer_to(address_of(current_object) + 0x80u + player * 4u);
+	car_sprite = &current_object->checkpoint_board.car_sprites[player];
 	animation = (uint16_t)car_sprite[0];
 	current_object->palette = (uint16_t)(car_sprite[0] >> 16u);
 	current_object->depth_layer = 0x19Du;
@@ -1411,17 +1415,17 @@ void checkpoint_board_draw_row(uint32_t player)
 	current_object->height_scale = 0x40u;
 	draw_object(row_x);
 	row = current_object->checkpoint_board.row;
-	text_x = checkpoint_board_time_places[row];
-	text_x = (text_x & ~0xFFFFu) | (uint16_t)(text_x + current_object->checkpoint_board.row_offsets[(int32_t)player]);
+	text_y = checkpoint_board_time_places[row].y;
+	text_x = (uint16_t)(checkpoint_board_time_places[row].x + current_object->checkpoint_board.row_offsets[(int32_t)player]);
 	text_attribute = 0xC0u;
 	if (row != 0u)
 		text_attribute = 0x90u;
-	time_text = address_of(current_object) + 0xB0u + player * 2u * 4u;
-	draw_text_at(text_x, text_attribute, time_text);
+	time_text = &current_object->checkpoint_board.row_times[player].characters[0];
+	draw_text_at(text_x, text_y, text_attribute, time_text);
 	row_x_2 = current_object->checkpoint_board.row;
 	if (row_x_2 == 0u)
 		return;
-	place = rom_pointer(checkpoint_board_behind_places_ADDRESS + row_x_2 * 4u);
+	place = &checkpoint_board_behind_places[(int32_t)row_x_2];
 	current_object->x = place->x + current_object->checkpoint_board.row_offsets[(int32_t)player];
 	current_object->y = place->y;
 	animation = CHECKPOINT_BOARD_ROW;
@@ -1435,15 +1439,15 @@ void checkpoint_board_draw_row(uint32_t player)
 /* Writes the first car's time R0 as M'SS"HH into player R1's row text. */
 void checkpoint_board_leader_time(uint32_t time, uint32_t player)
 {
-	uint32_t time_text = 0;
+	uint8_t *time_text = NULL;
 
-	time_text = address_of(current_object) + 0xB0u + player * 2u * 4u;
+	time_text = &current_object->checkpoint_board.row_times[player].characters[0];
 	time_to_text(time, time_text);
 }
 
 /* Unused: time_to_text for a time in thousandths of a second: R0 / 10 (into hundredths), then
    time_to_text at R10 (it runs on into it). */
-void time_to_text_thousandths(uint32_t time, uint32_t text)
+void time_to_text_thousandths(uint32_t time, uint8_t *text)
 {
 	time = time / 0xAu;
 	time_to_text(time, text);
@@ -1451,33 +1455,33 @@ void time_to_text_thousandths(uint32_t time, uint32_t text)
 
 /* Writes the time R0 (hundredths of a second) as M'SS"HH, closed by 0, at R10. Used by lap_timer, goal,
    checkpoint_board, 001EC2 and 00270C. */
-void time_to_text(uint32_t time, uint32_t text)
+void time_to_text(uint32_t time, uint8_t *text)
 {
 	uint32_t digit = 0;
 
-	text += 7u;
-	OBJECT_TEXT_CHARACTERS(text)[0] = 0u;
+	text += 7;
+	text[0] = 0u;
 	digit = 0u;
 	divx_pair(0xAu, &time, &digit);
 	text--;
-	OBJECT_TEXT_CHARACTERS(text)[0] = digit + 0x30u;
+	text[0] = digit + 0x30u;
 	digit = 0u;
 	divx_pair(0xAu, &time, &digit);
 	text--;
-	OBJECT_TEXT_CHARACTERS(text)[0] = digit + 0x30u;
+	text[0] = digit + 0x30u;
 	text--;
-	OBJECT_TEXT_CHARACTERS(text)[0] = 0x22u;
+	text[0] = 0x22u;
 	digit = 0u;
 	divx_pair(0xAu, &time, &digit);
 	text--;
-	OBJECT_TEXT_CHARACTERS(text)[0] = digit + 0x30u;
+	text[0] = digit + 0x30u;
 	digit = 0u;
 	divx_pair(6u, &time, &digit);
 	text--;
-	OBJECT_TEXT_CHARACTERS(text)[0] = digit + 0x30u;
+	text[0] = digit + 0x30u;
 	text--;
-	OBJECT_TEXT_CHARACTERS(text)[0] = 0x27u;
-	OBJECT_TEXT_CHARACTERS(text)[-1] = time + 0x30u;
+	text[0] = 0x27u;
+	text[-1] = time + 0x30u;
 }
 
 /* Writes how far behind the first player R1 passed (R0, hundredths) into its row text, as time_to_text
@@ -1489,7 +1493,7 @@ void checkpoint_board_gap_time(uint32_t time, uint32_t player)
 	uint32_t digit = 0;
 	uint8_t *text = NULL;
 
-	text = pointer_to(address_of(current_object) + 0xB7u + player * 2u * 4u);
+	text = &current_object->checkpoint_board.row_times[player].characters[7];
 	zero_char = 0x30u;
 	text[0] = 0u;
 	digit = 0u;

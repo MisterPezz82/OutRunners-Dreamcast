@@ -2,10 +2,10 @@
 # Description: build of the OutRunners runtime and its development tools
 # Version:     0.1.2
 # Created:     11-10-2026
-# Modified:    06-11-2026
+# Modified:    13-11-2026
 # Author:      Sebastian Toyos
 cmake_minimum_required(VERSION 3.20)
-project(outrunners VERSION 1.2.1 LANGUAGES C CXX)    # (the release's: OPTIONS shows it, the devices' packages carry it)
+project(outrunners VERSION 2.0.4 LANGUAGES C CXX)    # (the release's: OPTIONS shows it, the devices' packages carry it)
 
 # A generator of one configuration (Makefiles, Ninja: Linux's and macOS's by default) given no build type
 # builds the game optimized, as the packages are: without, it is slower (and issue 17's race showed)
@@ -25,9 +25,20 @@ foreach(config IN ITEMS "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
 	set(CMAKE_RUNTIME_OUTPUT_DIRECTORY${config} ${ORUNNERS_BIN_DIR})
 endforeach()
 
-# The packages a player downloads (.github/workflows/build.yml) carry SDL2 inside the window port, built
-# from its own source
-option(ORUNNERS_STATIC_SDL2 "Build SDL2 from its source into the executables" OFF)
+# SDL: the window port is written for SDL 3, one version on every platform that has it (Sebas, 19-11-2026:
+# "pasarlo a sdl3 o el mas reciente que sirva con todo"; issue 47): its release's source archive by its hash,
+# the one already in build/downloads/sdl3-source where it is there
+set(ORUNNERS_SDL_VERSION 3.4.20)
+set(ORUNNERS_SDL_SHA256 f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f)
+set(ORUNNERS_SDL_ARCHIVE SDL3-${ORUNNERS_SDL_VERSION}.tar.gz)
+set(ORUNNERS_SDL_URL
+	https://github.com/libsdl-org/SDL/releases/download/release-${ORUNNERS_SDL_VERSION}/${ORUNNERS_SDL_ARCHIVE})
+if(EXISTS ${CMAKE_SOURCE_DIR}/build/downloads/sdl3-source/${ORUNNERS_SDL_ARCHIVE})
+	set(ORUNNERS_SDL_URL ${CMAKE_SOURCE_DIR}/build/downloads/sdl3-source/${ORUNNERS_SDL_ARCHIVE})
+endif()
+# The packages a player downloads (.github/workflows/build.yml) carry SDL inside the window port, built from
+# its own source: the package is the executable alone, no library beside it
+option(ORUNNERS_STATIC_SDL "Build SDL from its source into the executables" OFF)
 
 # A development aid: everything built with AddressSanitizer, which stops the game at a read past a piece of
 # its assets (each piece is a block of its own, runtime/src/assets.c: the code reads a table only inside it)
@@ -42,32 +53,63 @@ if(ORUNNERS_ASAN)
 	endif()
 endif()
 
+# A development aid for processors that take a halfword or a word only at an address of its width (the
+# Saturn's SH-2): GCC or Clang's UndefinedBehaviorSanitizer reports, once a place, every access the C makes
+# through a type at an address that is not a multiple of its alignment (on stderr, "misaligned address"). The
+# 16 scenarios report none
+option(ORUNNERS_ALIGNMENT_CHECK "Build with -fsanitize=alignment (GCC or Clang)" OFF)
+if(ORUNNERS_ALIGNMENT_CHECK)
+	if(MSVC)
+		message(FATAL_ERROR "ORUNNERS_ALIGNMENT_CHECK needs GCC or Clang")
+	endif()
+	add_compile_options(-fsanitize=alignment -fno-omit-frame-pointer -g)
+	add_link_options(-fsanitize=alignment)
+endif()
+
+# A check of the C on a processor unlike the PC's (runtime/include/s32/byte_order.h): the compiler calls the
+# runtime before every read and write of the decompiled C (src/), which keeps where each byte of the work RAM
+# and of the sound board's RAM is in the V70's order, so that the state's hashes are of the memories as the V70
+# holds them on any processor. On PowerPC (cmake/powerpc-linux-gnu.cmake) the 16 scenarios compare their state
+# with the reference's too (tools/big_endian_scenarios.py --state)
+option(ORUNNERS_BYTE_ORDER_CHECK "Keep where each byte of the RAM is in the V70's order (GCC)" OFF)
+set(ORUNNERS_BYTE_ORDER_FLAGS "")
+if(ORUNNERS_BYTE_ORDER_CHECK)
+	if(NOT CMAKE_C_COMPILER_ID STREQUAL "GNU")
+		message(FATAL_ERROR "ORUNNERS_BYTE_ORDER_CHECK needs GCC")
+	endif()
+	add_compile_definitions(S32_BYTE_ORDER_CHECK)
+	# (ThreadSanitizer's calls, one before every read and every write, which runtime/src/byte_order.c has in
+	# place of its library, which is not linked; the C's memcpy, memmove and memset, which it does not call for,
+	# say so themselves: s32/order_copies.h)
+	set(ORUNNERS_BYTE_ORDER_FLAGS -fsanitize=thread --param=tsan-instrument-func-entry-exit=0
+		-include ${CMAKE_CURRENT_SOURCE_DIR}/runtime/include/s32/order_copies.h)
+endif()
+
 if(MSVC)
 	add_compile_options(/W3 /utf-8)
 	add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
-	# with ORUNNERS_STATIC_SDL2 the C runtime goes inside the executables too: they need no Visual C++
+	# with ORUNNERS_STATIC_SDL the C runtime goes inside the executables too: they need no Visual C++
 	# redistributable on the player's machine
-	if(ORUNNERS_STATIC_SDL2)
+	if(ORUNNERS_STATIC_SDL)
 		set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-		set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)    # (SDL2's targets too)
+		set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)    # (SDL's targets too)
 	endif()
 endif()
 
-# Multi 32 board model (script.c drives the controls in test runs; video.c draws the two screens; sound.c
-# is the Z80's side of the board and sound_chips.c its YM3438 and MultiPCM)
+# Multi 32 board model (script.c drives the controls in test runs; video.c draws the two screens)
 add_library(s32runtime STATIC
 	runtime/src/machine.c
 	runtime/src/io.c
 	runtime/src/script.c
-	runtime/src/sound.c
-	runtime/src/ym3438.c
 	runtime/src/memory_census.c
 	runtime/src/tasks.c
 	runtime/src/video.c
 	runtime/src/workers.c
-	runtime/src/multipcm.c
-	runtime/src/sound_chips.c
+	runtime/src/video_layer.c
 )
+if(ORUNNERS_BYTE_ORDER_CHECK)
+	target_sources(s32runtime PRIVATE runtime/src/byte_order.c)
+endif()
 target_include_directories(s32runtime PUBLIC runtime/include)
 if(UNIX AND NOT APPLE)
 	target_link_libraries(s32runtime PUBLIC m)    # (the C library's maths are apart there)
@@ -76,6 +118,11 @@ endif()
 set(ORUNNERS_SWITCH OFF)
 if(NINTENDO_SWITCH OR CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
 	set(ORUNNERS_SWITCH ON)
+endif()
+# (iOS and iPadOS: Xcode's toolchain, through CMake's Xcode generator, ports/ios/ios.cmake)
+set(ORUNNERS_IOS OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+	set(ORUNNERS_IOS ON)
 endif()
 if(UNIX AND NOT ORUNNERS_SWITCH)
 	find_package(Threads REQUIRED)
@@ -100,36 +147,39 @@ elseif(EXISTS ${ORUNNERS_ROM})
 endif()
 add_library(orunners_data STATIC runtime/src/game_data.c runtime/src/rom_set.c runtime/src/inflate.c)
 target_include_directories(orunners_data PUBLIC runtime/include)
-# The game's first run, in the window ports: the assets out of the player's ROM set, in C (extract.c), into
-# files that load as extract_assets.py's do; the pieces of the programs' data as extract_layout.c lists them,
-# in positions and names only (tools/extract_layout.py writes it from the layouts extract_assets.py writes)
+# The game's first run, in the window ports: the assets out of the player's ROM set, in C (extract.c), as the
+# pack the game makes of extract_assets.py's folder; what it needs besides the ROM as extract_layout.c lists it,
+# in positions, names and the decompilation's numbers only (tools/extract_layout.py writes it from that folder
+# and its pack). It writes the pack with the game's own (assets_pack.c): it goes before orunners_game or
+# orunners_game_console where both are linked, for the linkers that read a library once
 add_library(orunners_extract STATIC runtime/src/extract.c runtime/src/extract_layout.c)
 target_link_libraries(orunners_extract PUBLIC orunners_data)
 if(ORUNNERS_ROM_FILES AND Python3_FOUND)
-	set(ORUNNERS_ASSETS_STAMP ${CMAKE_SOURCE_DIR}/assets/.extracted)
-	add_custom_command(OUTPUT ${ORUNNERS_ASSETS_STAMP}
-		COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/extract_assets.py ${ORUNNERS_ROM}
-		DEPENDS ${ORUNNERS_ROM_FILES} ${CMAKE_SOURCE_DIR}/assets.json ${CMAKE_SOURCE_DIR}/extract_assets.py
-		COMMENT "Taking the assets out of the ROM set")
-	add_custom_target(orunners_assets ALL DEPENDS ${ORUNNERS_ASSETS_STAMP})
+	# (into the executables' folder, where the game looks first: ORUNNERS_BIN_DIR/assets; at every build,
+	# since the extractor alone knows what the assets were made from: it takes again an asset that a change of
+	# symbols.txt, the formats or the tools made out of date, and says the rest are up to date)
+	add_custom_target(orunners_assets ALL
+		COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/extract_assets.py --into ${ORUNNERS_BIN_DIR}/assets ${ORUNNERS_ROM}
+		WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+		COMMENT "Taking the assets out of the ROM set (what is missing or out of date)")
 else()
 	message(STATUS "No ROM set at ${ORUNNERS_ROM} (or no Python): no assets; the game needs them beside it")
 endif()
 
 # The game: its runtime plus its C, src/ (tools/decompile.py writes it; ORUNNERS_DECOMPILED_DIR picks
-# another folder). Its own video and sound come back into it when their libraries draw the two screens and
-# play the MultiPCM
+# another folder)
 set(ORUNNERS_DECOMPILED_DIR ${CMAKE_SOURCE_DIR}/src CACHE PATH "The game's C (tools/decompile.py)")
 file(GLOB_RECURSE ORUNNERS_DECOMPILED CONFIGURE_DEPENDS ${ORUNNERS_DECOMPILED_DIR}/*.c)
 list(FILTER ORUNNERS_DECOMPILED EXCLUDE REGEX "/sound/[^/]*\\.c$")    # (the sound program's: a library of its own)
 
-# The sound program: the Z80's C (src/sound/, tools/decompile_sound.py) on the board's time
-# (runtime/src/sound_cpu.c). The decompiled game and the scaffold both play it
+# The sound program: its C (src/sound/, tools/decompile_sound.py), run at the game's own rates
+# (runtime/src/sound_schedule.c), and the layer that plays it on the game's sampler
 file(GLOB ORUNNERS_SOUND_DECOMPILED CONFIGURE_DEPENDS ${ORUNNERS_DECOMPILED_DIR}/sound/*.c)
 if(ORUNNERS_SOUND_DECOMPILED)
-	add_library(orunners_sound STATIC runtime/src/sound_cpu.c ${ORUNNERS_SOUND_DECOMPILED})
+	add_library(orunners_sound STATIC runtime/src/sound_program.c runtime/src/sound_schedule.c
+		runtime/src/sound_requests.c runtime/src/sound_layer.c runtime/src/sampler.c ${ORUNNERS_SOUND_DECOMPILED})
+	set_source_files_properties(${ORUNNERS_SOUND_DECOMPILED} PROPERTIES COMPILE_OPTIONS "${ORUNNERS_BYTE_ORDER_FLAGS}")
 	target_include_directories(orunners_sound PUBLIC runtime/include PRIVATE ${ORUNNERS_DECOMPILED_DIR}/sound)
-	target_link_libraries(orunners_sound PUBLIC s32runtime)
 	if(MSVC)
 		target_compile_options(orunners_sound PRIVATE /bigobj)
 	else()
@@ -141,8 +191,10 @@ endif()
 
 if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 	add_library(orunners_game STATIC runtime/src/game.c runtime/src/assets.c runtime/src/assets_media.c
-		runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/json.c runtime/src/png.c runtime/src/inflate.c
-		${ORUNNERS_DECOMPILED})
+		runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/game_sound.c runtime/src/game_tests.c
+		runtime/src/video_devices.c runtime/src/devices.c runtime/src/layer_memories.c runtime/src/json.c runtime/src/png.c
+		runtime/src/inflate.c ${ORUNNERS_DECOMPILED})
+	set_source_files_properties(${ORUNNERS_DECOMPILED} runtime/src/game_tests.c PROPERTIES COMPILE_OPTIONS "${ORUNNERS_BYTE_ORDER_FLAGS}")
 	target_include_directories(orunners_game PUBLIC runtime/include ${ORUNNERS_DECOMPILED_DIR})
 	target_link_libraries(orunners_game PUBLIC s32runtime)
 	if(MSVC)
@@ -166,6 +218,9 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 		set(ORUNNERS_GAME_GCC_OPTIONS -Wno-stringop-overflow)
 		target_compile_options(orunners_game PRIVATE ${ORUNNERS_GAME_GCC_OPTIONS})
 	endif()
+	if(TARGET orunners_assets)
+		add_dependencies(orunners_game orunners_assets)    # (what runs the game runs on the assets of its symbols)
+	endif()
 
 	add_executable(orunners_game_headless ports/headless/main.c)
 	target_link_libraries(orunners_game_headless PRIVATE orunners_game orunners_sound)
@@ -174,11 +229,17 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 	# lists (console/*.c, ORUNNERS_CONSOLE), in OutRunners and a headless build for scripted checks
 	file(GLOB ORUNNERS_CONSOLE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/console/*.c)
 	add_library(orunners_game_console STATIC runtime/src/game.c runtime/src/assets.c runtime/src/assets_media.c
-		runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/json.c runtime/src/png.c runtime/src/inflate.c
-		${ORUNNERS_DECOMPILED} ${ORUNNERS_CONSOLE_SOURCES})
+		runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/game_sound.c runtime/src/game_tests.c
+		runtime/src/video_devices.c runtime/src/devices.c runtime/src/layer_memories.c runtime/src/json.c runtime/src/png.c
+		runtime/src/inflate.c ${ORUNNERS_DECOMPILED} ${ORUNNERS_CONSOLE_SOURCES})
 	target_include_directories(orunners_game_console PUBLIC runtime/include ${ORUNNERS_DECOMPILED_DIR} console)
 	target_compile_definitions(orunners_game_console PUBLIC ORUNNERS_CONSOLE ORUNNERS_VERSION="${PROJECT_VERSION}")
-	# (NETWORK: arcade-lan's linked game, a repository of its own in lan/, its sockets with it)
+	# (NETWORK: arcade-lan's linked game, a repository of its own in lan/, its sockets with it; on iOS, which gives
+	# an app no broadcasts without Apple's multicast entitlement, the rooms found by datagrams to each address of the
+	# local network instead)
+	if(ORUNNERS_IOS)
+		set(ARCADE_LAN_NO_BROADCAST ON CACHE BOOL "" FORCE)
+	endif()
 	add_subdirectory(lan ${CMAKE_BINARY_DIR}/arcade_lan)
 	target_link_libraries(orunners_game_console PUBLIC s32runtime arcade_lan)
 	if(MSVC)
@@ -191,32 +252,37 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 
 	# The Switch's .nsp, made on the player's computer (ports/switch/nsp): the game's Switch build (main,
 	# main.npdm, control.nacp, icon.jpg), the assets pack of the player's ROM set (the first run's steps, the
-	# console game's loader) and the keys of the player's console. A command line; with SDL2 also a window
+	# console game's loader) and the keys of the player's console. A command line; with SDL also a window
 	# (below, with the game's window)
-	if(NOT ORUNNERS_SWITCH AND NOT ORUNNERS_ANBERNIC AND NOT ANDROID)
+	if(NOT ORUNNERS_SWITCH AND NOT ORUNNERS_ANBERNIC AND NOT ANDROID AND NOT ORUNNERS_IOS)
 		add_executable(orunners_nsp ports/switch/nsp/main.c ports/switch/nsp/make_nsp.c ports/switch/nsp/formats.c
 			ports/switch/nsp/crypto.c ports/switch/nsp/rom_pack.c)
-		target_link_libraries(orunners_nsp PRIVATE orunners_game_console orunners_sound orunners_extract)
+		target_link_libraries(orunners_nsp PRIVATE orunners_extract orunners_game_console orunners_sound)
 		set_target_properties(orunners_nsp PROPERTIES OUTPUT_NAME "OutRunners NSP")
 
 		# Anbernic's PORTS, made on the player's computer (ports/anbernic/maker): the game's Anbernic build
 		# (build/bin/anbernic) and the assets pack of the player's ROM set, as OutRunners NSP makes it
-		# (rom_pack.c). A command line; with SDL2 also a window (below)
-		add_executable(orunners_anbernic_maker ports/anbernic/maker/main.c ports/anbernic/maker/make_ports.c
-			ports/switch/nsp/rom_pack.c)
-		target_include_directories(orunners_anbernic_maker PRIVATE ports/switch/nsp)
-		target_link_libraries(orunners_anbernic_maker PRIVATE orunners_game_console orunners_sound orunners_extract)
+		# (rom_pack.c). A command line; with SDL also a window (below). OutRunners R36S is the same tool for the
+		# R36S's ports on ArkOS (ORUNNERS_R36S_MAKER: the game's R36S build, build/bin/r36s, ports/r36s)
+		foreach(maker orunners_anbernic_maker orunners_r36s_maker)
+			add_executable(${maker} ports/anbernic/maker/main.c ports/anbernic/maker/make_ports.c
+				ports/switch/nsp/rom_pack.c)
+			target_include_directories(${maker} PRIVATE ports/switch/nsp)
+			target_link_libraries(${maker} PRIVATE orunners_extract orunners_game_console orunners_sound)
+		endforeach()
 		set_target_properties(orunners_anbernic_maker PROPERTIES OUTPUT_NAME "OutRunners Anbernic")
+		target_compile_definitions(orunners_r36s_maker PRIVATE ORUNNERS_R36S_MAKER)
+		set_target_properties(orunners_r36s_maker PROPERTIES OUTPUT_NAME "OutRunners R36S")
 
 		# Android's APK, made on the player's computer (ports/android/apk): the game's Android build
 		# (android/outrunners-base.apk) with the assets pack of the player's ROM set (rom_pack.c), signed with
-		# the player's own key; its SHA-256 is OutRunners NSP's (crypto.c). A command line; with SDL2 also a
+		# the player's own key; its SHA-256 is OutRunners NSP's (crypto.c). A command line; with SDL also a
 		# window (below)
 		add_executable(orunners_apk_maker ports/android/apk/main.c ports/android/apk/make_apk.c ports/android/apk/zip.c
 			ports/android/apk/sign.c ports/android/apk/key.c ports/android/apk/ecdsa.c ports/switch/nsp/crypto.c
 			ports/switch/nsp/rom_pack.c)
 		target_include_directories(orunners_apk_maker PRIVATE ports/switch/nsp)
-		target_link_libraries(orunners_apk_maker PRIVATE orunners_game_console orunners_sound orunners_extract)
+		target_link_libraries(orunners_apk_maker PRIVATE orunners_extract orunners_game_console orunners_sound)
 		if(WIN32)
 			target_link_libraries(orunners_apk_maker PRIVATE bcrypt)    # (BCryptGenRandom: the key)
 		endif()
@@ -224,84 +290,86 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 	endif()
 
 	# The devices' builds, each with its toolchain: the Nintendo Switch (devkitPro's: its .nro and its .nsp's
-	# pieces, ports/switch), Android (the NDK's: libmain.so in its APKs, ports/android) and Anbernic's H700
-	# handhelds (ports/anbernic)
+	# pieces, ports/switch), Android (the NDK's: libmain.so in its APKs, ports/android), iOS and iPadOS (Xcode's:
+	# the app and its .ipa, ports/ios) and Anbernic's H700 handhelds (ports/anbernic)
 	option(ORUNNERS_ANBERNIC "Build the game for Anbernic's H700 handhelds" OFF)
+	option(ORUNNERS_R36S "With ORUNNERS_ANBERNIC: the build for the R36S and its RK3326 kin on ArkOS (ports/r36s)" OFF)
 	if(ORUNNERS_SWITCH)
 		include(${CMAKE_SOURCE_DIR}/ports/switch/switch.cmake)
 	elseif(ANDROID)
 		include(${CMAKE_SOURCE_DIR}/ports/android/android.cmake)
+	elseif(ORUNNERS_IOS)
+		include(${CMAKE_SOURCE_DIR}/ports/ios/ios.cmake)
 	elseif(ORUNNERS_ANBERNIC)
 		include(${CMAKE_SOURCE_DIR}/ports/anbernic/anbernic.cmake)
 	endif()
 
-	# The game in a window (ports/sdl2): SDL2 from the system, or on Windows the development package
-	# unpacked in build/downloads/sdl2 (SDL2_DIR picks another), a library beside the executable; or, with
-	# ORUNNERS_STATIC_SDL2, SDL2 built from its own source into the executable
-	if(ORUNNERS_ANBERNIC OR ORUNNERS_SWITCH OR ANDROID)
-		set(SDL2_FOUND FALSE)    # (the device's own build above: no computer's window ports)
-	elseif(ORUNNERS_STATIC_SDL2)
+	# The game in a window (ports/sdl): SDL 3 from the system, or on Windows the development package
+	# unpacked in build/downloads/sdl3 (SDL3_DIR picks another), a library beside the executable; or, with
+	# ORUNNERS_STATIC_SDL, SDL 3 built from its own source into the executable
+	if(ORUNNERS_ANBERNIC OR ORUNNERS_SWITCH OR ANDROID OR ORUNNERS_IOS)
+		set(SDL3_FOUND FALSE)    # (the device's own build above: no computer's window ports)
+	elseif(ORUNNERS_STATIC_SDL)
 		include(FetchContent)
-		FetchContent_Declare(SDL2 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-2.32.10
-			GIT_SHALLOW TRUE)
+		FetchContent_Declare(SDL3 URL ${ORUNNERS_SDL_URL} URL_HASH SHA256=${ORUNNERS_SDL_SHA256})
 		set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 		set(SDL_STATIC ON CACHE BOOL "" FORCE)
-		set(SDL_TEST OFF CACHE BOOL "" FORCE)
-		set(SDL_FORCE_STATIC_VCRT ON CACHE BOOL "" FORCE)    # (MSVC: the C runtime inside, as the game's)
-		FetchContent_MakeAvailable(SDL2)
-		set(ORUNNERS_SDL2 SDL2::SDL2-static)
-		set(SDL2_FOUND TRUE)
+		set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+		# (MSVC: the C runtime inside, as the game's, by CMAKE_MSVC_RUNTIME_LIBRARY above)
+		FetchContent_MakeAvailable(SDL3)
+		set(ORUNNERS_SDL SDL3::SDL3-static)
+		set(SDL3_FOUND TRUE)
 	else()
-		set(ORUNNERS_SDL2_UNPACKED "")
+		set(ORUNNERS_SDL_UNPACKED "")
 		if(WIN32)    # (the VC package: its libraries are Windows' only, a source tree shared with WSL has it)
-			file(GLOB ORUNNERS_SDL2_UNPACKED ${CMAKE_SOURCE_DIR}/build/downloads/sdl2/SDL2-*/cmake)
+			file(GLOB ORUNNERS_SDL_UNPACKED ${CMAKE_SOURCE_DIR}/build/downloads/sdl3/SDL3-*/cmake)
 		endif()
-		find_package(SDL2 CONFIG QUIET HINTS ${ORUNNERS_SDL2_UNPACKED})
-		set(ORUNNERS_SDL2 SDL2::SDL2)
+		find_package(SDL3 CONFIG QUIET HINTS ${ORUNNERS_SDL_UNPACKED})
+		set(ORUNNERS_SDL SDL3::SDL3)
 	endif()
-	if(TARGET SDL2::SDL2main)
-		list(APPEND ORUNNERS_SDL2 SDL2::SDL2main)
-	endif()
-	if(SDL2_FOUND)
+	if(SDL3_FOUND)
 		# (an .app on macOS: SDL_GetBasePath is its Resources folder): the arcade game, "OutRunners Arcade" its
 		# executable, .app and window, and the console one beside it, OutRunners. Both make their assets on
-		# their first run from the player's ROM set (ports/sdl2/first_run.c), its window written with Kenney
+		# their first run from the player's ROM set (ports/sdl/first_run.c), its window written with Kenney
 		# Mini (CC0), a picture beside them, in the .app's Resources on macOS
-		add_executable(orunners WIN32 MACOSX_BUNDLE ports/sdl2/main.c ports/sdl2/forces.c ports/sdl2/first_run.c
-			ports/sdl2/letters.c ports/sdl2/font/font.bmp)
-		target_link_libraries(orunners PRIVATE orunners_game orunners_sound orunners_extract ${ORUNNERS_SDL2})
+		add_executable(orunners WIN32 MACOSX_BUNDLE ports/sdl/main.c ports/sdl/gl_present.c ports/sdl/gl_mixer.c ports/sdl/forces.c ports/sdl/first_run.c
+			ports/sdl/letters.c ports/sdl/font/font.bmp)
+		target_link_libraries(orunners PRIVATE orunners_extract orunners_game orunners_sound ${ORUNNERS_SDL})
 		set_target_properties(orunners PROPERTIES OUTPUT_NAME "OutRunners Arcade"
 			MACOSX_BUNDLE_BUNDLE_NAME "OutRunners Arcade" MACOSX_BUNDLE_GUI_IDENTIFIER io.github.cheviman.outrunners-arcade)
-		# (OutRunners draws its CONTROLS page's keys and buttons with Kenney's Input Prompts Pixel, a picture
-		# beside it, in the .app's Resources on macOS)
-		add_executable(outrunners WIN32 MACOSX_BUNDLE ports/sdl2/main.c ports/sdl2/forces.c ports/sdl2/controls.c
-			ports/sdl2/wheel_setup.c ports/sdl2/first_run.c ports/sdl2/letters.c ports/sdl2/prompts/input_prompts.bmp
-			ports/sdl2/font/font.bmp)
-		target_link_libraries(outrunners PRIVATE orunners_game_console orunners_sound orunners_extract ${ORUNNERS_SDL2})
+		# (OutRunners draws its CONTROLS page's keys and buttons with Kenney's Input Prompts Pixel, and the
+		# ChevimanPorts splash after its SEGA presentation, sunset-port's (console/art): pictures beside it, in the
+		# .app's Resources on macOS; OutRunners Arcade has neither)
+		add_executable(outrunners WIN32 MACOSX_BUNDLE ports/sdl/main.c ports/sdl/gl_present.c ports/sdl/gl_mixer.c ports/sdl/forces.c ports/sdl/controls.c
+			ports/sdl/wheel_setup.c ports/sdl/wheel_extras.c ports/sdl/first_run.c ports/sdl/letters.c
+			ports/sdl/prompts/input_prompts.bmp ports/sdl/font/font.bmp console/art/chevimanports.bmp)
+		target_link_libraries(outrunners PRIVATE orunners_extract orunners_game_console orunners_sound ${ORUNNERS_SDL})
 		# a development aid: OutRunners with Android's touch controls, the mouse a finger, to look at them in a
 		# window of any shape
 		option(ORUNNERS_TOUCH_TEST "Build OutRunners with Android's touch controls, the mouse as a finger" OFF)
 		if(ORUNNERS_TOUCH_TEST)
-			target_sources(outrunners PRIVATE ports/sdl2/touch.c)
+			target_sources(outrunners PRIVATE ports/sdl/touch.c)
 			target_compile_definitions(outrunners PRIVATE ORUNNERS_TOUCH ORUNNERS_TOUCH_TEST)
 		endif()
 		set_target_properties(outrunners PROPERTIES OUTPUT_NAME "OutRunners"
 			MACOSX_BUNDLE_BUNDLE_NAME "OutRunners" MACOSX_BUNDLE_GUI_IDENTIFIER io.github.cheviman.outrunners)
-		set_source_files_properties(ports/sdl2/prompts/input_prompts.bmp ports/sdl2/font/font.bmp PROPERTIES
-			MACOSX_PACKAGE_LOCATION Resources)
+		set_source_files_properties(ports/sdl/prompts/input_prompts.bmp ports/sdl/font/font.bmp
+			console/art/chevimanports.bmp PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 		if(NOT APPLE)
 			add_custom_command(TARGET outrunners POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl2/prompts/input_prompts.bmp
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl/prompts/input_prompts.bmp
 					$<TARGET_FILE_DIR:outrunners>
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl2/font/font.bmp
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl/font/font.bmp
+					$<TARGET_FILE_DIR:outrunners>
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/console/art/chevimanports.bmp
 					$<TARGET_FILE_DIR:outrunners>)
 			add_custom_command(TARGET orunners POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl2/font/font.bmp
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl/font/font.bmp
 					$<TARGET_FILE_DIR:orunners>)
 		endif()
-		if(WIN32 AND NOT ORUNNERS_STATIC_SDL2)
+		if(WIN32 AND NOT ORUNNERS_STATIC_SDL)
 			add_custom_command(TARGET orunners POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:orunners>)
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:orunners>)
 		endif()
 
 		# the executables' icon (tools/make_icon.py): a resource on Windows (which SDL gives the window too),
@@ -313,88 +381,132 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 		if(NOT ORUNNERS_PC_PICTURE AND EXISTS ${CMAKE_SOURCE_DIR}/local/icon_pc.png)
 			set(ORUNNERS_PC_PICTURE ${CMAKE_SOURCE_DIR}/local/icon_pc.png)
 		endif()
-		set(ORUNNERS_ICON_RC ${CMAKE_SOURCE_DIR}/ports/sdl2/icon/outrunners.rc)
-		if(WIN32 AND ORUNNERS_PC_PICTURE AND Python3_FOUND)
-			# (made as CMake configures, once for both: again when the picture changes)
+		set(ORUNNERS_ICON_RC ${CMAKE_SOURCE_DIR}/ports/sdl/icon/outrunners.rc)
+		if(WIN32 AND ORUNNERS_PC_PICTURE)
+			# (made as CMake configures, once for both: again when the picture changes). Where it cannot be made
+			# the configuration stops: the project's icon is never put in the player's own picture's place
+			# unsaid (Sebas, 26-11-2026: a Python 3.14 whose Pillow does not load had made it so for a month)
+			if(NOT Python3_FOUND)
+				message(FATAL_ERROR "The executables' icon, ${ORUNNERS_PC_PICTURE}, needs Python 3 with Pillow and "
+					"numpy (tools/make_icon.py): none was found (-DPython3_EXECUTABLE=... names one)")
+			endif()
 			set(ORUNNERS_OWN_ICON ${CMAKE_BINARY_DIR}/icon)
 			execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/make_icon.py --ico
 				${ORUNNERS_PC_PICTURE} ${ORUNNERS_OWN_ICON}/outrunners.ico RESULT_VARIABLE ORUNNERS_OWN_ICON_MADE)
 			set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ORUNNERS_PC_PICTURE})
-			if(ORUNNERS_OWN_ICON_MADE EQUAL 0)
-				file(WRITE ${ORUNNERS_OWN_ICON}/outrunners.rc "// the player's own picture (CMakeLists.txt)\n1 ICON \"outrunners.ico\"\n")
-				set(ORUNNERS_ICON_RC ${ORUNNERS_OWN_ICON}/outrunners.rc)
-				message(STATUS "The executables' icon: ${ORUNNERS_PC_PICTURE}")
+			if(NOT ORUNNERS_OWN_ICON_MADE EQUAL 0)
+				message(FATAL_ERROR "The executables' icon, ${ORUNNERS_PC_PICTURE}, could not be made with "
+					"${Python3_EXECUTABLE} (tools/make_icon.py: ${ORUNNERS_OWN_ICON_MADE}): it needs Pillow and numpy "
+					"(-DPython3_EXECUTABLE=... names another Python)")
 			endif()
+			file(WRITE ${ORUNNERS_OWN_ICON}/outrunners.rc "// the player's own picture (CMakeLists.txt)\n1 ICON \"outrunners.ico\"\n")
+			set(ORUNNERS_ICON_RC ${ORUNNERS_OWN_ICON}/outrunners.rc)
+			message(STATUS "The executables' icon: ${ORUNNERS_PC_PICTURE}")
 		endif()
 		foreach(game orunners outrunners)
 			if(WIN32)
 				target_sources(${game} PRIVATE ${ORUNNERS_ICON_RC})
 			elseif(APPLE)
-				target_sources(${game} PRIVATE ports/sdl2/icon/outrunners.icns)
+				target_sources(${game} PRIVATE ports/sdl/icon/outrunners.icns)
 				set_target_properties(${game} PROPERTIES MACOSX_BUNDLE_ICON_FILE outrunners.icns)
 			else()
 				add_custom_command(TARGET ${game} POST_BUILD
-					COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl2/icon/outrunners.png
+					COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl/icon/outrunners.png
 						$<TARGET_FILE_DIR:${game}>)
 			endif()
 		endforeach()
 		if(APPLE)
-			set_source_files_properties(ports/sdl2/icon/outrunners.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+			set_source_files_properties(ports/sdl/icon/outrunners.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 		endif()
 
 		# OutRunners NSP's window (ports/switch/nsp/window.c), when it is started with nothing: still a console
-		# program, with its own main (SDL2 without SDL2main); the folder dialog is COM's on Windows. Its
-		# letters (Kenney Mini, font.bmp) beside it, as SDL2's library is
-		list(GET ORUNNERS_SDL2 0 ORUNNERS_SDL2_LIBRARY)
+		# program, with its own main (SDL_MAIN_HANDLED); the folder dialog is COM's on Windows. Its
+		# letters (Kenney Mini, font.bmp) beside it, as SDL's library is
 		target_sources(orunners_nsp PRIVATE ports/switch/nsp/window.c ports/switch/nsp/folder_dialog.c
-			ports/sdl2/letters.c)
-		target_include_directories(orunners_nsp PRIVATE ports/sdl2)
+			ports/sdl/letters.c)
+		target_include_directories(orunners_nsp PRIVATE ports/sdl)
 		target_compile_definitions(orunners_nsp PRIVATE ORUNNERS_NSP_WINDOW)
-		target_link_libraries(orunners_nsp PRIVATE ${ORUNNERS_SDL2_LIBRARY})
+		target_link_libraries(orunners_nsp PRIVATE ${ORUNNERS_SDL})
 		if(WIN32)
 			target_link_libraries(orunners_nsp PRIVATE ole32 shell32 uuid)
 		endif()
 		if(NOT APPLE)
 			add_custom_command(TARGET orunners_nsp POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl2/font/font.bmp
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ports/sdl/font/font.bmp
 					$<TARGET_FILE_DIR:orunners_nsp>)
 		endif()
 
-		# OutRunners Anbernic's window (ports/anbernic/maker/window.c), as OutRunners NSP's: its folder dialog
-		# (with a title of its own) and its letters, font.bmp beside it
-		target_sources(orunners_anbernic_maker PRIVATE ports/anbernic/maker/window.c ports/switch/nsp/folder_dialog.c
-			ports/sdl2/letters.c)
-		target_include_directories(orunners_anbernic_maker PRIVATE ports/sdl2)
-		target_compile_definitions(orunners_anbernic_maker PRIVATE ORUNNERS_ANBERNIC_WINDOW
+		# OutRunners Anbernic's and OutRunners R36S's window (ports/anbernic/maker/window.c), as OutRunners NSP's:
+		# its folder dialog (with a title of its own) and its letters, font.bmp beside it
+		foreach(maker orunners_anbernic_maker orunners_r36s_maker)
+			target_sources(${maker} PRIVATE ports/anbernic/maker/window.c ports/switch/nsp/folder_dialog.c
+				ports/sdl/letters.c)
+			target_include_directories(${maker} PRIVATE ports/sdl)
+			target_compile_definitions(${maker} PRIVATE ORUNNERS_ANBERNIC_WINDOW)
+			target_link_libraries(${maker} PRIVATE ${ORUNNERS_SDL})
+			if(WIN32)
+				target_link_libraries(${maker} PRIVATE ole32 shell32 uuid)
+			endif()
+		endforeach()
+		target_compile_definitions(orunners_anbernic_maker PRIVATE
 			[[FOLDER_TITLE="The folder for PORTS (the Roms of your card, or any)"]])
-		target_link_libraries(orunners_anbernic_maker PRIVATE ${ORUNNERS_SDL2_LIBRARY})
-		if(WIN32)
-			target_link_libraries(orunners_anbernic_maker PRIVATE ole32 shell32 uuid)
-		endif()
+		target_compile_definitions(orunners_r36s_maker PRIVATE
+			[[FOLDER_TITLE="The folder for ports (the EASYROMS of your card, or any)"]])
 
 		# OutRunners APK's window (ports/android/apk/window.c), as OutRunners NSP's: its folder dialog (with a
 		# title of its own) and its letters, font.bmp beside it
 		target_sources(orunners_apk_maker PRIVATE ports/android/apk/window.c ports/switch/nsp/folder_dialog.c
-			ports/sdl2/letters.c)
-		target_include_directories(orunners_apk_maker PRIVATE ports/sdl2)
+			ports/sdl/letters.c)
+		target_include_directories(orunners_apk_maker PRIVATE ports/sdl)
 		target_compile_definitions(orunners_apk_maker PRIVATE ORUNNERS_APK_WINDOW
 			[[FOLDER_TITLE="The folder for OutRunners.apk"]])
-		target_link_libraries(orunners_apk_maker PRIVATE ${ORUNNERS_SDL2_LIBRARY})
+		target_link_libraries(orunners_apk_maker PRIVATE ${ORUNNERS_SDL})
 		if(WIN32)
 			target_link_libraries(orunners_apk_maker PRIVATE ole32 shell32 uuid)
 		endif()
 	else()
-		message(STATUS "No SDL2: the window ports (OutRunners, OutRunners Arcade) are not built")
+		message(STATUS "No SDL 3: the window ports (OutRunners, OutRunners Arcade) are not built")
 	endif()
 else()
 	message(STATUS "No game C in ${ORUNNERS_DECOMPILED_DIR}")
+endif()
+
+# The sound's comparison with the reference (tools/sound_reference), never linked into the game: the same program's C
+# with the original's time in it (tools/decompile_sound.py --timed --out build/sound_timed), on the sound board and its
+# chips. orunners_sound_reference is the game's headless run with it
+set(ORUNNERS_SOUND_BOARD ${CMAKE_SOURCE_DIR}/tools/sound_reference)
+add_library(orunners_sound_board STATIC EXCLUDE_FROM_ALL ${ORUNNERS_SOUND_BOARD}/sound_bus.c ${ORUNNERS_SOUND_BOARD}/multipcm.c)
+target_include_directories(orunners_sound_board PUBLIC ${ORUNNERS_SOUND_BOARD})
+target_link_libraries(orunners_sound_board PUBLIC s32runtime)
+set(ORUNNERS_TIMED_SOUND_DIR ${CMAKE_SOURCE_DIR}/build/sound_timed CACHE PATH "The sound program's C with its time")
+file(GLOB ORUNNERS_TIMED_SOUND CONFIGURE_DEPENDS ${ORUNNERS_TIMED_SOUND_DIR}/*.c)
+if(ORUNNERS_TIMED_SOUND)
+	add_library(orunners_sound_timed STATIC ${ORUNNERS_SOUND_BOARD}/sound_cpu.c ${ORUNNERS_SOUND_BOARD}/sound_chips.c
+		${ORUNNERS_SOUND_BOARD}/chip_layer.c ${ORUNNERS_SOUND_BOARD}/ym3438.c runtime/src/sound_schedule.c runtime/src/sound_requests.c
+		${ORUNNERS_SOUND_BOARD}/board_data.c ${ORUNNERS_TIMED_SOUND})
+	set_source_files_properties(${ORUNNERS_TIMED_SOUND} PROPERTIES COMPILE_OPTIONS "${ORUNNERS_BYTE_ORDER_FLAGS}")
+	target_include_directories(orunners_sound_timed PUBLIC runtime/include ${ORUNNERS_SOUND_BOARD}
+		PRIVATE ${ORUNNERS_TIMED_SOUND_DIR})
+	target_compile_definitions(orunners_sound_timed INTERFACE ORUNNERS_SOUND_REFERENCE)
+	target_link_libraries(orunners_sound_timed PUBLIC orunners_sound_board s32runtime)
+	if(MSVC)
+		target_compile_options(orunners_sound_timed PRIVATE /bigobj)
+	else()
+		target_compile_options(orunners_sound_timed PRIVATE -fno-strict-aliasing)
+	endif()
+	if(TARGET orunners_game)
+		add_executable(orunners_sound_reference ports/headless/main.c)
+		target_link_libraries(orunners_sound_reference PRIVATE orunners_game orunners_sound_timed orunners_data)
+	endif()
+else()
+	message(STATUS "No timed sound C in ${ORUNNERS_TIMED_SOUND_DIR}: no comparison of the sound with the reference")
 endif()
 
 # The translation scaffold: the V60 runtime plus the C tools/recompile.py writes from the user's ROM into
 # build/generated, instruction by instruction (to run the program natively before the decompiler exists)
 option(ORUNNERS_SCAFFOLD "Build the V70 translation scaffold (orunners_headless)" OFF)
 file(GLOB ORUNNERS_GENERATED CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/build/generated/*.c)
-if(ORUNNERS_SCAFFOLD AND ORUNNERS_GENERATED AND ORUNNERS_SOUND_DECOMPILED)
+if(ORUNNERS_SCAFFOLD AND ORUNNERS_GENERATED AND ORUNNERS_TIMED_SOUND)
 	add_library(orunners_program STATIC runtime/src/v60.c ${ORUNNERS_GENERATED})
 	target_include_directories(orunners_program PUBLIC runtime/include build/generated)
 	target_link_libraries(orunners_program PUBLIC s32runtime)
@@ -404,7 +516,7 @@ if(ORUNNERS_SCAFFOLD AND ORUNNERS_GENERATED AND ORUNNERS_SOUND_DECOMPILED)
 
 	add_executable(orunners_headless ports/headless/main.c)
 	target_compile_definitions(orunners_headless PRIVATE ORUNNERS_SCAFFOLD)
-	target_link_libraries(orunners_headless PRIVATE orunners_program orunners_sound orunners_data)
+	target_link_libraries(orunners_headless PRIVATE orunners_program orunners_sound_timed orunners_data)
 elseif(ORUNNERS_SCAFFOLD)
 	message(STATUS "No generated program in build/generated: no scaffold")
 endif()
@@ -415,13 +527,16 @@ if(ORUNNERS_REFERENCE_TOOLS)
 	# the reference on MAME's cores (arcade-decomp's system32/reference: s32ref, the disassemblers' oracles,
 	# pcmcheck), with OutRunners' data library
 	set(S32_GAME_DATA orunners_data)
+	set(S32_SOUND_BOARD_LIBRARY orunners_sound_board)
+	set(S32_SOUND_BOARD_HEADER bus.h)
 	include(${CMAKE_SOURCE_DIR}/tools/core/system32/reference/reference.cmake)
 
-	# the acceptance check of the first run (ports/headless/assets_check.c): two folders of assets compared
-	# as the game loads them, and the assets out of a ROM set as the first run takes them. A development tool
-	# too, so the players' packages (built without these) do not carry it
+	# the acceptance check of the first run (ports/headless/assets_check.c): the pack it makes out of a ROM set
+	# compared with the one the game makes of extract_assets.py's folder, and either pack alone (the folder's
+	# for tools/extract_layout.py). A development tool too, so the players' packages (built without these) do
+	# not carry it
 	if(TARGET orunners_game AND TARGET orunners_sound)
 		add_executable(orunners_assets_check ports/headless/assets_check.c)
-		target_link_libraries(orunners_assets_check PRIVATE orunners_game orunners_sound orunners_extract)
+		target_link_libraries(orunners_assets_check PRIVATE orunners_extract orunners_game orunners_sound)
 	endif()
 endif()

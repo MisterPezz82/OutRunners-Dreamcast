@@ -5,7 +5,7 @@
  *                 instructions
  *    Version:     0.1.0
  *    Created:     11-10-2026
- *    Modified:    20-10-2026
+ *    Modified:    02-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -229,6 +229,14 @@ void program_reset(void)
 	v60_reset();
 }
 
+void program_reset_cpu(void)
+{
+	const uint64_t frame = cpu.frame;
+
+	v60_reset();
+	cpu.frame = frame;
+}
+
 void program_run(void)
 {
 	/* the program's first task runs on a stack of its own, like the ones it starts later; the port's
@@ -251,6 +259,11 @@ void program_irq_line(bool asserted)
 uint64_t program_frames(void)
 {
 	return cpu.frame;
+}
+
+uint64_t program_state_hash(void)
+{
+	return s32_state_hash();
 }
 
 uint32_t program_interrupts(void)

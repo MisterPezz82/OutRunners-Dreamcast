@@ -6,6 +6,7 @@ send_sound_requests      # the right seat's sounds only while it plays: one soun
 check_game_start         # the console's menus, and the games they start
 coin_prompt_message_update  # TURN THE IGNITION KEY / INSERT COIN(S): none, PRESS START is the console's
 ignition_key_prompt_update  # the ignition key's picture: none either
+coin_prompt_car_drive       # the little car across PRESS START: not drawn while a menu is open (issue 73)
 network_check_stand_alone   # alone without NETWORK CHECK and its 128 frames: the SEGA presentation first
 player_car_start_course     # REVERSE, FULL: the race's course the route's own
 road_object_stream_read     # REVERSE, FULL: a goal stage's roadside objects to a fork in place of its goal

@@ -3,9 +3,9 @@
  *    Description: Sega System Multi 32 video: the tilemaps, text, bitmap and backdrop layers, the sprite
  *                 frame buffers and the two mixers, drawing each frame of both screens from the board's
  *                 memories
- *    Version:     0.1.0
+ *    Version:     0.1.4
  *    Created:     13-10-2026
- *    Modified:    06-11-2026
+ *    Modified:    19-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -35,9 +35,6 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef S32_RENDER_CENSUS
-#include <stdio.h>
-#endif
 
 #define WIDTH   S32_VIDEO_MAX_WIDTH
 #define HEIGHT  S32_VIDEO_HEIGHT
@@ -84,17 +81,8 @@ typedef struct clip_runs
 /* The source of one row of a layer: its pixel at a screen column */
 typedef uint16_t (*pixel_source)(const void *row, int x);
 
-/* A layer in the mixer's list */
-typedef struct mix_layer
-{
-	uint16_t palette_base;
-	uint16_t sprite_blend;      /* sprite groups this layer blends with */
-	uint8_t blend;              /* layers this one blends with */
-	uint8_t index;              /* LAYER_ */
-	uint8_t priority;           /* the register's priority << 3 | the layer's own rank */
-	uint8_t shift;              /* of the pixel, before the palette base is added */
-	uint8_t offsets;            /* color offsets 0 or 1, or none (2) */
-} mix_layer;
+/* A layer in the mixer's list (video.h: index a LAYER_) */
+typedef s32_mix_layer mix_layer;
 
 /* What one sprite draws with */
 typedef struct sprite_drawing
@@ -136,46 +124,27 @@ static struct
 	int shown_sprites;
 	uint32_t frame[S32_SCREENS][HEIGHT][WIDTH];
 	clip_runs runs;
+	struct
+	{
+		int left;                               /* frames of it still to show, 0: none */
+		int frames;                             /* its length */
+		int screen;
+		int number;                             /* the tilemap: NBG0 or NBG1 */
+		int pages[4];                           /* its look before: its pages, tile bank and screen's palette */
+		int bank;
+		uint16_t palette[S32_PALETTE_ENTRIES];
+		layer drawn;                            /* that look this frame, at the tilemap's scroll now */
+	} fade;                                     /* s32_video_fade_tilemap */
+	s32_mix_place mix_place;                    /* s32_video_mix_place */
+	uint32_t frames;                            /* the frames drawn */
+	s32_mixing mixings[S32_SCREENS];            /* s32_video_mixing's */
+	bool layers_elsewhere;                      /* s32_video_layers_elsewhere */
+	bool drawing;                               /* this frame's layers: drawn here, described, or both */
+	bool describing;
+	s32_layer_rows rows[LAYERS + 1];            /* the layers described (the sprites' unused), the fade's look last */
 } video;
 
 static const uint16_t transparent_row[WIDTH] = { 0 };
-
-#ifdef S32_RENDER_CENSUS
-/* Development aid (host builds only): what each frame of the left screen uses, for the design of a
-   polygon renderer. Written by s32_video_census_write. Needs the serial workers (one thread). */
-static struct
-{
-	int layer;                              /* LAYER_ being drawn, for page_pixel */
-	uint8_t tile_colors[LAYERS][512 / 8];   /* the cell colours with a visible pen, per layer */
-	uint32_t layer_pixels[LAYERS];
-	int zoom_x[2], zoom_y[2];
-	int row_scroll[4], row_select[4], clipped[LAYERS];
-	int sprites, sprites_zoomed, sprites_indirect, sprites_shadow, sprites_bits8, sprites_ram, sprites_clipped;
-	uint32_t sprite_pixels;                 /* screen pixels the sprites cover (before overdraw) */
-	uint8_t sprite_banks[0x800 / 8];        /* 16-colour banks of direct sprites (colour >> 4) */
-	int indirect_tables;
-	int blending, offsets_used, shadow_mask, grouping;
-	int priorities[LAYERS];
-	uint16_t last_palette[S32_PALETTE_ENTRIES];
-	int palette_changes;
-	int drawn;
-} census;
-
-static void census_mark(uint8_t *bits, unsigned index)
-{
-	bits[index >> 3] |= (uint8_t)(1u << (index & 7));
-}
-
-static int census_count(const uint8_t *bits, size_t bytes)
-{
-	int total = 0;
-	for (size_t i = 0; i < bytes; i++)
-		total += __builtin_popcount(bits[i]);
-	return total;
-}
-
-void s32_video_census_write(FILE *out, uint64_t frame);
-#endif
 
 /* A sprite pixel's marks (the extra palette's plane) */
 #define EXTRA_COLOURS 1    /* its colour from the extra palette, where one is set */
@@ -255,11 +224,7 @@ static void clip_area(area *target, const area *bounds)
 /* The pen (0-15) of a pixel of a 16x16 tile */
 static int tile_pen(uint32_t tile, int x, int y)
 {
-	if (video.graphics.tile_count == 0)
-		return 15;
-	uint32_t index = tile % video.graphics.tile_count;
-	const uint8_t *pens = video.graphics.tile_at ? video.graphics.tile_at(index) : (video.graphics.tile_pens ? video.graphics.tile_pens[index] : NULL);
-	return pens ? pens[y * 16 + x] : 15;
+	return video.graphics.tile_pens[tile % video.graphics.tile_count][y * 16 + x];
 }
 
 /* A pixel of a tilemap page (32 x 16 cells, 512 x 256 pixels). A cell is the tile number (13 bits, the
@@ -272,10 +237,6 @@ static uint16_t page_pixel(int page, int bank, int y, int x)
 	const int line = (cell & 0x8000) ? 15 - (y & 15) : (y & 15);
 	const int pen = tile_pen(tile, column, line);
 
-#ifdef S32_RENDER_CENSUS
-	if (pen)
-		census_mark(census.tile_colors[census.layer], (cell >> 4) & 0x1ff);
-#endif
 	return pen ? (uint16_t)(((cell >> 4) & 0x1ff) << 4 | pen) : 0;
 }
 
@@ -484,6 +445,40 @@ static void draw_row(layer *out, int y, const uint16_t *runs, bool drawn, pixel_
 	out->empty[y] = transparent == video.visible.right + 1 - video.visible.left;
 }
 
+/* The rows of 'into' described: a layer's, or the faded tilemap's look */
+static s32_layer_rows *rows_of(const layer *into)
+{
+	return into == &video.fade.drawn ? &video.rows[LAYERS] : &video.rows[into - video.layers];
+}
+
+/* A row of a layer with its runs (draw_row's): drawn, described as the record of 'kind' and 'values' (the first
+   three of s32_layer_rows' record), or both. A row whose runs go back over themselves is drawn here all the same
+   for its empty flag (draw_row counts what it drew, each time, and the same columns again) */
+static void put_row(layer *into, int y, const uint16_t *runs, bool drawn, pixel_source pixel, const void *row,
+	uint32_t kind, const uint32_t *values)
+{
+	s32_layer_rows *rows;
+	bool ordered = true;
+
+	if (video.drawing)
+		draw_row(into, y, runs, drawn, pixel, row);
+	if (!video.describing)
+		return;
+	rows = rows_of(into);
+	memcpy(rows->records[y], values, 3 * sizeof(values[0]));
+	rows->records[y][3] = kind | (drawn ? 16u : 0u);
+	memcpy(rows->runs[y], runs, sizeof(rows->runs[y]));
+	for (int index = 0; index < 15; index++)
+	{
+		ordered = ordered && runs[index + 1] >= runs[index];
+		if (runs[index + 1] > video.visible.right)
+			break;
+	}
+	if (!ordered && !video.drawing)
+		draw_row(into, y, runs, drawn, pixel, row);
+	rows->empty[y] = !ordered && into->empty[y];
+}
+
 /* ---- the layers ---- */
 
 /* The four pages of tilemap 0-3 (upper left, upper right, lower left, lower right) and its tile bank */
@@ -532,7 +527,7 @@ static uint16_t zoomed_pixel(const void *source, int x)
 /* What a zoomed tilemap draws with, the same on every row (its rows on the workers' bands) */
 typedef struct zoomed_layer
 {
-	int number;
+	layer *into;
 	int pages[4];
 	int bank;
 	bool first_drawn;
@@ -554,20 +549,23 @@ static void draw_zoomed_rows(void *context, int first, int last)
 			{ zoomed->pages[half], zoomed->pages[half + 1] }, zoomed->bank, (source_y >> 20) & 0xff,
 			zoomed->x_start, zoomed->x_step
 		};
+		const uint32_t values[3] = {
+			row.x_start, row.x_step,
+			(uint32_t)row.pages[0] | (uint32_t)row.pages[1] << 7 | (uint32_t)row.bank << 14 | (uint32_t)row.line << 16 | 20u << 24
+		};
 
-		draw_row(&video.layers[LAYER_NBG0 + zoomed->number], y, video.runs.lists[video.runs.list_of_row[y]],
-			zoomed->first_drawn, zoomed_pixel, &row);
+		put_row(zoomed->into, y, video.runs.lists[video.runs.list_of_row[y]], zoomed->first_drawn, zoomed_pixel, &row,
+			S32_ROWS_TILEMAP, values);
 	}
 }
 
 /* NBG0 and NBG1: scrolled (with a fraction) and zoomed about a center. The steps are screen pixels per
-   source pixel (0x200 = 1); the source moves by their reciprocal, in 12.20. */
-static void draw_zoomed(int number)
+   source pixel (0x200 = 1); the source moves by their reciprocal, in 12.20. With the pages and tile bank
+   'pages' and 'bank', into 'into': the tilemap's own, or a fade's look before (s32_video_fade_tilemap) */
+static void draw_zoomed_pages(int number, const int *pages, int bank, layer *into)
 {
 	const uint32_t scroll = 0x10 + 8 * (uint32_t)number;
 	const uint32_t center = 0x30 + 4 * (uint32_t)number;
-	int pages[4];
-	const int bank = pages_of(number, pages);
 	bool flip_x;
 	bool flip_y;
 	int x_zoom = video_register(0x50 + 4 * (uint32_t)number) & 0xfff;
@@ -580,12 +578,6 @@ static void draw_zoomed(int number)
 		(video_register(0x06) >> (4 * number)) & 0x0f, &video.runs);
 
 	flips_of(number, &flip_x, &flip_y);
-#ifdef S32_RENDER_CENSUS
-	census.layer = LAYER_NBG0 + number;
-	census.zoom_x[number] = x_zoom;
-	census.zoom_y[number] = y_zoom;
-	census.clipped[LAYER_NBG0 + number] = bit(video_register(0x02), 11 + number);
-#endif
 	if (x_zoom < 0x80)
 		x_zoom = 0x80;
 	if (y_zoom < 0x80)
@@ -615,11 +607,19 @@ static void draw_zoomed(int number)
 
 	{
 		const zoomed_layer zoomed = {
-			number, { pages[0], pages[1], pages[2], pages[3] }, bank, first_drawn, x_start, x_step, source_y, y_step
+			into, { pages[0], pages[1], pages[2], pages[3] }, bank, first_drawn, x_start, x_step, source_y, y_step
 		};
 
 		s32_workers_rows(draw_zoomed_rows, (void *)&zoomed, video.visible.top, video.visible.bottom);
 	}
+}
+
+static void draw_zoomed(int number)
+{
+	int pages[4];
+	const int bank = pages_of(number, pages);
+
+	draw_zoomed_pages(number, pages, bank, &video.layers[LAYER_NBG0 + number]);
 }
 
 typedef struct scrolled_row
@@ -675,8 +675,15 @@ static void draw_scrolled_rows(void *context, int first, int last)
 		row.pages[1] = scrolled->pages[((source_y >> 7) & 2) + 1];
 		row.bank = scrolled->bank;
 		row.line = source_y & 0xff;
-		draw_row(&video.layers[LAYER_NBG0 + scrolled->number], y, video.runs.lists[video.runs.list_of_row[y]],
-			scrolled->first_drawn, scrolled_pixel, &row);
+		{
+			const uint32_t values[3] = {
+				(uint32_t)row.x_start, (uint32_t)row.x_step,
+				(uint32_t)row.pages[0] | (uint32_t)row.pages[1] << 7 | (uint32_t)row.bank << 14 | (uint32_t)row.line << 16
+			};
+
+			put_row(&video.layers[LAYER_NBG0 + scrolled->number], y, video.runs.lists[video.runs.list_of_row[y]],
+				scrolled->first_drawn, scrolled_pixel, &row, S32_ROWS_TILEMAP, values);
+		}
 	}
 }
 
@@ -698,12 +705,6 @@ static void draw_scrolled(int number)
 	scrolled.first_drawn = find_clip_runs(bit(video_register(0x02), 11 + number), bit(video_register(0x02), 6 + number),
 		(video_register(0x06) >> (4 * number)) & 0x0f, &video.runs);
 	flips_of(number, &scrolled.flip_x, &scrolled.flip_y);
-#ifdef S32_RENDER_CENSUS
-	census.layer = LAYER_NBG0 + number;
-	census.row_scroll[number] = scrolled.row_scroll;
-	census.row_select[number] = scrolled.row_select;
-	census.clipped[LAYER_NBG0 + number] = bit(video_register(0x02), 11 + number);
-#endif
 	s32_workers_rows(draw_scrolled_rows, &scrolled, video.visible.top, video.visible.bottom);
 }
 
@@ -726,12 +727,18 @@ static void draw_text_rows(void *context, int first, int last)
 
 static void draw_text(void)
 {
-#ifdef S32_RENDER_CENSUS
-	census.layer = LAYER_TEXT;
-#endif
 	bool flip = bit(video_register(0x00), 9);
 
-	s32_workers_rows(draw_text_rows, &flip, video.visible.top, video.visible.bottom);
+	if (video.describing)
+		for (int y = video.visible.top; y <= video.visible.bottom; y++)
+		{
+			const uint32_t record[4] = { video_register(0x5c), flip, 0, S32_ROWS_TEXT };
+
+			memcpy(video.rows[LAYER_TEXT].records[y], record, sizeof(record));
+			video.rows[LAYER_TEXT].empty[y] = false;
+		}
+	if (video.drawing)
+		s32_workers_rows(draw_text_rows, &flip, video.visible.top, video.visible.bottom);
 }
 
 typedef struct bitmap_row
@@ -777,9 +784,10 @@ static void draw_bitmap_rows(void *context, int first, int last)
 			bitmap->bits8 ? 512 * (uint32_t)((y + bitmap->y_scroll) & 0xff) : 128 * (uint32_t)((y + bitmap->y_scroll) & 0x1ff),
 			bitmap->x_scroll, bitmap->color, bitmap->bits8
 		};
+		const uint32_t values[3] = { row.start, (uint32_t)row.x_scroll, (uint32_t)row.color };
 
-		draw_row(&video.layers[LAYER_BITMAP], y, video.runs.lists[video.runs.list_of_row[y]], bitmap->first_drawn,
-			bitmap_pixel, &row);
+		put_row(&video.layers[LAYER_BITMAP], y, video.runs.lists[video.runs.list_of_row[y]], bitmap->first_drawn,
+			bitmap_pixel, &row, S32_ROWS_BITMAP | (row.bits8 ? 32u : 0u), values);
 	}
 }
 
@@ -806,10 +814,18 @@ static void draw_backdrop(void)
 	for (int y = video.visible.top; y <= video.visible.bottom; y++)
 	{
 		const int color = (control & 0x1e00) + (bit(control, 15) ? (control + y) & 0x1ff : 0);
-		uint16_t *row = video.layers[LAYER_BACKDROP].pixels[flip ? video.visible.bottom - y : y];
+		const int target = flip ? video.visible.bottom - y : y;
+		uint16_t *row = video.layers[LAYER_BACKDROP].pixels[target];
 
-		for (int x = video.visible.left; x <= video.visible.right; x++)
-			row[x] = (uint16_t)color;
+		if (video.describing)
+		{
+			const uint32_t record[4] = { (uint32_t)color, 0, 0, S32_ROWS_BACKDROP };
+
+			memcpy(video.rows[LAYER_BACKDROP].records[target], record, sizeof(record));
+		}
+		if (video.drawing)
+			for (int x = video.visible.left; x <= video.visible.right; x++)
+				row[x] = (uint16_t)color;
 	}
 }
 
@@ -893,6 +909,159 @@ static int draw_layers(int wanted)
 /* ---- sprites ---- */
 
 s32_sprite_observer s32_video_sprite_observer = NULL;
+
+/* The sprites written down for a GPU (s32_video_sprites_place): what was done to the buffers since the GPU took
+   it, and the list's walk being written down, a screen's sprites apart (kept out of 'video', which
+   s32_video_init_graphics clears) */
+static struct
+{
+	s32_mix_place place;
+	bool overlay;                           /* a port's sprites over the frame: drawn here */
+	bool writing;                           /* this walk's: written down, drawn */
+	bool drawing;
+	s32_sprite_op *ops;
+	size_t op_count, op_room;
+	uint32_t (*sprites)[S32_SPRITE_WORDS];
+	size_t sprite_count, sprite_room;
+	uint32_t (*rams)[0x8000];
+	size_t ram_count, ram_room;
+	uint32_t (*walk[S32_SCREENS])[S32_SPRITE_WORDS];
+	size_t walk_count[S32_SCREENS], walk_room[S32_SCREENS];
+	bool walk_ram;                          /* a sprite of the walk takes its graphics from sprite RAM */
+	s32_sprite_ops view;
+} sprite_log;
+
+/* Room in a growing array for 'need' items of 'size' bytes (false, and nothing changed, without memory) */
+static bool room_for(void *array, size_t *room, size_t need, size_t size)
+{
+	void **const items = (void **)array;
+	size_t more = *room ? *room : 64;
+	void *grown;
+
+	if (need <= *room)
+		return true;
+	while (more < need)
+		more *= 2;
+	grown = realloc(*items, more * size);
+	if (!grown)
+		return false;
+	*items = grown;
+	*room = more;
+	return true;
+}
+
+static s32_sprite_op *add_sprite_op(s32_sprite_op_kind kind, int screen, int buffer)
+{
+	s32_sprite_op *op;
+
+	if (!room_for(&sprite_log.ops, &sprite_log.op_room, sprite_log.op_count + 1, sizeof(*sprite_log.ops)))
+		return NULL;
+	op = &sprite_log.ops[sprite_log.op_count++];
+	memset(op, 0, sizeof(*op));
+	op->kind = kind;
+	op->screen = screen;
+	op->buffer = buffer;
+	op->fill = 0xffff;
+	op->ram = -1;
+	return op;
+}
+
+/* The ops an erase left out taken away, and their sprites and copies of sprite RAM (the log stays as long as
+   what the buffers hold, whether or not a GPU takes it) */
+static void compact_sprite_log(void)
+{
+	size_t kept = 0;
+	size_t sprites = 0;
+	size_t rams = 0;
+	int last_ram = -1;
+
+	for (size_t index = 0; index < sprite_log.op_count; index++)
+	{
+		s32_sprite_op op = sprite_log.ops[index];
+
+		if (op.kind == S32_SPRITES_NONE)
+			continue;
+		if (op.kind == S32_SPRITES_DRAW)
+		{
+			memmove(sprite_log.sprites[sprites], sprite_log.sprites[op.first], op.count * sizeof(*sprite_log.sprites));
+			op.first = (uint32_t)sprites;
+			sprites += op.count;
+			if (op.ram >= 0)
+			{
+				if (op.ram != last_ram)
+				{
+					last_ram = op.ram;
+					if ((size_t)op.ram != rams)
+						memmove(sprite_log.rams[rams], sprite_log.rams[op.ram], sizeof(*sprite_log.rams));
+					rams++;
+				}
+				op.ram = (int)rams - 1;
+			}
+		}
+		sprite_log.ops[kept++] = op;
+	}
+	sprite_log.op_count = kept;
+	sprite_log.sprite_count = sprites;
+	sprite_log.ram_count = rams;
+}
+
+/* The walk's sprites after what came before: each screen's as one op, with a copy of sprite RAM's graphics when
+   a sprite took them from there */
+static void end_sprite_walk(int buffer)
+{
+	int ram = -1;
+
+	if (sprite_log.walk_ram
+		&& room_for(&sprite_log.rams, &sprite_log.ram_room, sprite_log.ram_count + 1, sizeof(*sprite_log.rams)))
+	{
+		for (uint32_t index = 0; index < 0x8000; index++)
+		{
+			const uint8_t *at = &s32_board.sprite_ram[index * 4];
+			const uint8_t bytes[4] = { at[0 ^ S32_BYTE_LANE], at[1 ^ S32_BYTE_LANE], at[2 ^ S32_BYTE_LANE],
+			                           at[3 ^ S32_BYTE_LANE] };
+
+			sprite_log.rams[sprite_log.ram_count][index] = big_endian_word(bytes);
+		}
+		ram = (int)sprite_log.ram_count++;
+	}
+	for (int screen = 0; screen < S32_SCREENS; screen++)
+	{
+		const size_t count = sprite_log.walk_count[screen];
+		s32_sprite_op *op;
+
+		if (count == 0)
+			continue;
+		if (!room_for(&sprite_log.sprites, &sprite_log.sprite_room, sprite_log.sprite_count + count,
+			sizeof(*sprite_log.sprites)) || !(op = add_sprite_op(S32_SPRITES_DRAW, screen, buffer)))
+			continue;
+		memcpy(sprite_log.sprites[sprite_log.sprite_count], sprite_log.walk[screen], count * sizeof(*sprite_log.sprites));
+		op->first = (uint32_t)sprite_log.sprite_count;
+		op->count = (uint32_t)count;
+		op->ram = ram;
+		sprite_log.sprite_count += count;
+	}
+}
+
+void s32_video_sprites_place(s32_mix_place place)
+{
+	sprite_log.place = place;
+}
+
+const s32_sprite_ops *s32_video_sprite_ops(void)
+{
+	sprite_log.view.ops = sprite_log.ops;
+	sprite_log.view.op_count = sprite_log.op_count;
+	sprite_log.view.sprites = (const uint32_t (*)[S32_SPRITE_WORDS])sprite_log.sprites;
+	sprite_log.view.rams = (const uint32_t (*)[0x8000])sprite_log.rams;
+	return &sprite_log.view;
+}
+
+void s32_video_sprite_ops_done(void)
+{
+	sprite_log.op_count = 0;
+	sprite_log.sprite_count = 0;
+	sprite_log.ram_count = 0;
+}
 
 static void put_sprite_pixel(const sprite_drawing *sprite, int x, int pen, int skipped_pen)
 {
@@ -1043,7 +1212,7 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 				(bit(latched[5], 0) ? 0x8000 : 0));
 	}
 
-	if (s32_video_sprite_observer != NULL && !from_ram)
+	if (s32_video_sprite_observer != NULL && !from_ram && sprite_log.drawing)
 	{
 		/* the pixel each pen puts in the buffer, as put_sprite_pixel works it out */
 		uint16_t pixels[256];
@@ -1058,26 +1227,6 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 
 	x_zoom = (((sprite.bits8 ? 4 : 8) * source_width) << 16) / width;
 	y_zoom = (source_height << 16) / height;
-#ifdef S32_RENDER_CENSUS
-	if (screen == 0)
-	{
-		census.sprites++;
-		census.sprites_zoomed += x_zoom != 0x10000 || y_zoom != 0x10000;
-		census.sprites_indirect += sprite.indirect;
-		census.sprites_shadow += sprite.shadow;
-		census.sprites_bits8 += sprite.bits8;
-		census.sprites_ram += from_ram;
-		census.sprites_clipped += inside->left > 0 || inside->right < video.visible.right || outside->right >= outside->left;
-		census.sprite_pixels += (uint32_t)(width * height);
-		if (sprite.indirect)
-			census.indirect_tables++;
-		else if (sprite.bits8)
-			for (int b = 0; b < 16; b++)
-				census_mark(census.sprite_banks, ((sprite.color >> 4) & 0x7f0) | (unsigned)b);
-		else
-			census_mark(census.sprite_banks, (sprite.color >> 4) & 0x7ff);
-	}
-#endif
 
 	/* place it: the list's offset, then its alignment (0 or 3 centered, 1 by the far edge, 2 by the near) */
 	x = sign_extend(sprite_word(entry + 5), 12) + (bit(flags, 4) ? x_offset : 0) + video.sprite_side;
@@ -1125,6 +1274,42 @@ static int draw_sprite(uint32_t entry, int x_offset, int y_offset, const area *i
 		if (x <= x_end)
 			return taken;
 	}
+
+	if (sprite_log.writing
+		&& room_for(&sprite_log.walk[screen], &sprite_log.walk_room[screen], sprite_log.walk_count[screen] + 1,
+			sizeof(*sprite_log.walk[screen])))
+	{
+		uint32_t *const record = sprite_log.walk[screen][sprite_log.walk_count[screen]++];
+		const int clips[8] = { inside->left, inside->right, inside->top, inside->bottom,
+		                       outside->left, outside->right, outside->top, outside->bottom };
+
+		memset(record, 0, S32_SPRITE_WORDS * sizeof(record[0]));
+		record[S32_SPRITE_X] = (uint32_t)x;
+		record[S32_SPRITE_X_END] = (uint32_t)x_end;
+		record[S32_SPRITE_Y] = (uint32_t)y;
+		record[S32_SPRITE_Y_END] = (uint32_t)y_end;
+		record[S32_SPRITE_X_ZOOM] = (uint32_t)x_zoom;
+		record[S32_SPRITE_Y_ZOOM] = (uint32_t)y_zoom;
+		record[S32_SPRITE_ADDRESS] = address;
+		record[S32_SPRITE_BANK] = bank;
+		record[S32_SPRITE_SOURCE_WIDTH] = (uint32_t)source_width;
+		record[S32_SPRITE_FLAGS] = (x_delta < 0 ? S32_SPRITE_LEFTWARDS : 0u) | (y_delta < 0 ? S32_SPRITE_UPWARDS : 0u)
+			| (sprite.bits8 ? S32_SPRITE_BITS8 : 0u) | (sprite.indirect ? S32_SPRITE_INDIRECT : 0u)
+			| (sprite.shadow ? S32_SPRITE_SHADOW : 0u) | (from_ram ? S32_SPRITE_FROM_RAM : 0u)
+			| (video.extra_used ? S32_SPRITE_MARKS : 0u);
+		record[S32_SPRITE_END_PEN] = (uint32_t)end_pen;
+		record[S32_SPRITE_COLOUR] = (uint32_t)sprite.color;
+		record[S32_SPRITE_TRANSPARENT] = (uint32_t)sprite.transparent_bits;
+		record[S32_SPRITE_EXTRA] = sprite.extra;
+		for (int index = 0; index < 8; index++)
+			record[S32_SPRITE_INSIDE + index] = (uint32_t)clips[index];
+		if (sprite.indirect)
+			for (int index = 0; index < 8; index++)
+				record[S32_SPRITE_TABLE + index] = (uint32_t)sprite.table[2 * index] | (uint32_t)sprite.table[2 * index + 1] << 16;
+		sprite_log.walk_ram = sprite_log.walk_ram || from_ram;
+	}
+	if (!sprite_log.drawing)
+		return taken;
 
 	for (int row = y; row != y_end; row += y_delta)
 	{
@@ -1222,8 +1407,24 @@ static void draw_sprite_list_rows(void *context, int first_row, int last_row)
 static void draw_sprites(int number)
 {
 	const bool wide = video.wide_side != 0 && !bit(s32_board.sprite_control_latched[6], 0);
+	const bool elsewhere = sprite_log.place != S32_MIX_HERE && !sprite_log.overlay;
 
 	video.sprite_side = wide ? video.wide_side : 0;
+	if (elsewhere)
+	{
+		/* written down for the GPU: the whole list once, on this thread */
+		sprite_log.writing = true;
+		sprite_log.drawing = false;
+		sprite_log.walk_ram = false;
+		for (int screen = 0; screen < S32_SCREENS; screen++)
+			sprite_log.walk_count[screen] = 0;
+		draw_sprite_list(number, 0, HEIGHT - 1);
+		end_sprite_walk(video.shown_sprites ^ 1);
+		sprite_log.writing = false;
+	}
+	if (elsewhere && sprite_log.place == S32_MIX_ELSEWHERE)
+		return;
+	sprite_log.drawing = true;
 	if (s32_video_sprite_observer != NULL)
 		draw_sprite_list(number, 0, HEIGHT - 1);
 	else
@@ -1236,6 +1437,26 @@ void s32_video_sprites(bool erase, bool draw)
 		for (int screen = 0; screen < S32_SCREENS; screen++)
 		{
 			uint16_t *shown = &video.sprites[screen][video.shown_sprites][0][0];
+			s32_sprite_op *op;
+
+			/* (for the GPU: what was done to the buffer before goes, but the marks this erase leaves) */
+			if (sprite_log.place != S32_MIX_HERE)
+			{
+				bool left_out = false;
+
+				for (size_t index = 0; index < sprite_log.op_count; index++)
+					if (sprite_log.ops[index].kind != S32_SPRITES_NONE && sprite_log.ops[index].screen == screen
+						&& sprite_log.ops[index].buffer == video.shown_sprites
+						&& (video.extra_used || sprite_log.ops[index].kind == S32_SPRITES_ERASE))
+					{
+						sprite_log.ops[index].kind = S32_SPRITES_NONE;
+						left_out = true;
+					}
+				if (left_out)
+					compact_sprite_log();
+				if ((op = add_sprite_op(S32_SPRITES_ERASE, screen, video.shown_sprites)) != NULL)
+					op->marks = video.extra_used;
+			}
 
 			for (size_t index = 0; index < (size_t)HEIGHT * WIDTH; index++)
 				shown[index] = 0xffff;
@@ -1270,7 +1491,9 @@ void s32_video_overlay_sprites(const uint8_t *list, size_t size)
 	memcpy(sprite_ram_saved, place, size);
 	memcpy(place, list, size);
 	video.shown_sprites ^= 1;    /* (the list draws into the buffer not shown: this one) */
+	sprite_log.overlay = true;
 	draw_sprites(OVERLAY_ENTRY);
+	sprite_log.overlay = false;
 	video.shown_sprites ^= 1;
 	memcpy(place, sprite_ram_saved, size);
 }
@@ -1352,9 +1575,14 @@ static const mix_layer *top_layer(const mix_layer *entry, const uint16_t *const 
 	}
 }
 
+static uint16_t palette_color_in(const uint16_t *palette, const mix_layer *entry, int pixel)
+{
+	return palette[(entry->palette_base + ((pixel >> entry->shift) & 0xfff0) + (pixel & 0x0f)) & 0x3fff];
+}
+
 static uint16_t palette_color(int screen, const mix_layer *entry, int pixel)
 {
-	return s32_board.palette[screen][(entry->palette_base + ((pixel >> entry->shift) & 0xfff0) + (pixel & 0x0f)) & 0x3fff];
+	return palette_color_in(s32_board.palette[screen], entry, pixel);
 }
 
 uint16_t s32_video_tile_pen_color(int screen, int tilemap, uint16_t color, int pen)
@@ -1392,9 +1620,66 @@ typedef struct mixing
 	uint8_t sprite_flips;
 	int offsets[3][3];
 	mix_layer orders[16][8];
+	int fade_index;     /* the faded tilemap's layer (s32_video_fade_tilemap), or -1 */
+	int fade_weight;    /* its look before: this many parts of fade_parts */
+	int fade_parts;
 } mixing;
 
 static void mix_rows(void *context, int first_row, int last_row);
+
+/* What s32_video_mixing gives of a screen's mixing (S32_MIX_ELSEWHERE, S32_MIX_BOTH) */
+static void describe_mixing(const mixing *setup, int drawn)
+{
+	const int screen = setup->screen;
+	s32_mixing *described = &video.mixings[screen];
+
+	described->mixed = true;
+	described->black = false;
+	described->screen = screen;
+	described->frame = video.frames;
+	described->width = video.visible.right + 1;
+	described->side = video.side;
+	described->drawn = drawn;
+	for (int index = LAYER_TEXT; index <= LAYER_BITMAP; index++)
+	{
+		described->layers[index] = &video.layers[index].pixels[0][0];
+		described->empty[index] = video.layers[index].empty;
+	}
+	described->layers[LAYER_SPRITES] = &video.sprites[screen][video.shown_sprites][0][0];
+	described->empty[LAYER_SPRITES] = NULL;
+	described->layers[LAYER_BACKDROP] = &video.layers[LAYER_BACKDROP].pixels[0][0];
+	described->empty[LAYER_BACKDROP] = NULL;
+	described->palette = s32_board.palette[screen];
+	described->extra_marks = video.extra_used ? &video.extra_pixels[screen][video.shown_sprites][0][0] : NULL;
+	described->extra_palette = video.extra_palette[screen];
+	described->extra_set = video.extra_set[screen];
+	described->fade_index = setup->fade_index;
+	described->fade_weight = setup->fade_weight;
+	described->fade_parts = setup->fade_parts;
+	described->fade_pixels = &video.fade.drawn.pixels[0][0];
+	described->fade_empty = video.fade.drawn.empty;
+	described->fade_palette = video.fade.palette;
+	described->blend_factor = setup->blend_factor;
+	described->group_shift = setup->grouping.shift;
+	described->group_mask = setup->grouping.mask;
+	described->shadow_mask = setup->shadow_mask;
+	described->sprite_bits = setup->sprite_bits;
+	described->shadow_pen = setup->shadow_pen;
+	described->sprite_flips = setup->sprite_flips;
+	memcpy(described->offsets, setup->offsets, sizeof(described->offsets));
+	memcpy(described->orders, setup->orders, sizeof(described->orders));
+	for (int index = 0; index < LAYERS; index++)
+		described->rows[index] = video.describing && index != LAYER_SPRITES
+			&& (index == LAYER_BACKDROP || bit((uint32_t)drawn, index)) ? &video.rows[index] : NULL;
+	described->fade_rows = video.describing && setup->fade_index >= 0 ? &video.rows[LAYERS] : NULL;
+	described->video_ram = s32_board.video_ram;
+	described->tile_pens = video.graphics.tile_pens;
+	described->tile_count = video.graphics.tile_count;
+	described->sprites_elsewhere = sprite_log.place != S32_MIX_HERE;
+	described->sprite_buffer = video.shown_sprites;
+	described->sprite_word = video.graphics.sprite_word;
+	described->sprite_banks = video.graphics.sprite_banks;
+}
 
 /* A screen's frame from the layers and its sprites: registers 0x00-0x1E give each sprite group its priority and palette, 0x20-0x2C
    each layer, 0x30-0x3A what each blends with, 0x40-0x4A two color offsets, 0x4C the sprite grouping and
@@ -1483,24 +1768,6 @@ static void mix(int screen, int drawn)
 		sprites->offsets = color_offsets(screen, bit(mixer_register(screen, 0x3e), 6), bit(sprite_control, 15));
 	}
 
-#ifdef S32_RENDER_CENSUS
-	if (screen == 0)
-	{
-		census.blending = 0;
-		for (int index = 0; index < count; index++)
-			census.blending |= sorted[index].blend != 0;
-		census.offsets_used = 0;
-		for (int channel = 0; channel < 3; channel++)
-			census.offsets_used |= (offsets[0][channel] != 0) | ((offsets[1][channel] != 0) << 1);
-		census.shadow_mask = shadow_mask != 0;
-		census.grouping = sprite_control & 0x0f;
-		for (int index = 0; index < LAYERS; index++)
-			census.priorities[index] = -1;
-		for (int index = 0; index < count; index++)
-			census.priorities[sorted[index].index] = sorted[index].priority >> 3;
-		census.drawn = drawn;
-	}
-#endif
 	setup.screen = screen;
 	setup.blend_factor = blend_factor;
 	setup.grouping = grouping;
@@ -1508,7 +1775,17 @@ static void mix(int screen, int drawn)
 	setup.sprite_bits = sprite_bits;
 	setup.shadow_pen = shadow_pen;
 	setup.sprite_flips = sprite_flips;
-	s32_workers_rows(mix_rows, &setup, video.visible.top, video.visible.bottom);
+	setup.fade_index = -1;
+	if (video.fade.left > 0 && video.fade.screen == screen && bit((uint32_t)drawn, LAYER_NBG0 + video.fade.number))
+	{
+		setup.fade_index = LAYER_NBG0 + video.fade.number;
+		setup.fade_weight = video.fade.left;
+		setup.fade_parts = video.fade.frames + 1;
+	}
+	if (video.mix_place != S32_MIX_HERE)
+		describe_mixing(&setup, drawn);
+	if (video.mix_place != S32_MIX_ELSEWHERE)
+		s32_workers_rows(mix_rows, &setup, video.visible.top, video.visible.bottom);
 }
 
 static void mix_rows(void *context, int first_row, int last_row)
@@ -1523,6 +1800,7 @@ static void mix_rows(void *context, int first_row, int last_row)
 	const uint8_t sprite_flips = setup->sprite_flips;
 	const int (*const offsets)[3] = setup->offsets;
 	const mix_layer (*const orders)[8] = setup->orders;
+	const int fade_index = setup->fade_index;
 
 	/* the sprite buffer is scanned flipped as the sprite controls say */
 	for (int y = first_row; y <= last_row; y++)
@@ -1536,6 +1814,14 @@ static void mix_rows(void *context, int first_row, int last_row)
 			rows[index] = video.layers[index].empty[y] ? transparent_row : video.layers[index].pixels[y];
 		rows[LAYER_SPRITES] = video.sprites[screen][video.shown_sprites][sprite_y];
 		rows[LAYER_BACKDROP] = video.layers[LAYER_BACKDROP].pixels[y];
+
+		/* (the faded tilemap's look before in its place) */
+		const uint16_t *old_rows[LAYERS];
+
+		for (int index = 0; index < LAYERS; index++)
+			old_rows[index] = rows[index];
+		if (fade_index >= 0)
+			old_rows[fade_index] = video.fade.drawn.empty[y] ? transparent_row : video.fade.drawn.pixels[y];
 
 		for (int x = video.visible.left; x <= video.visible.right; x++, sprite_x += sprite_dx)
 		{
@@ -1561,6 +1847,29 @@ static void mix_rows(void *context, int first_row, int last_row)
 			int green = ((color >> 5) & 0x1f) + offsets[first->offsets][1];
 			int blue = ((color >> 10) & 0x1f) + offsets[first->offsets][2];
 
+			if (fade_index >= 0)
+			{
+				/* the pixel as it was with the faded tilemap's look before (its pixels and palette then), weighed
+				   against this one */
+				int old_pixel;
+				int old_shadow = 0;
+				const mix_layer *old = top_layer(orders[group], old_rows, x, sprite_pixel, shadow_mask, sprite_bits,
+					shadow_pen, &old_pixel, &old_shadow);
+
+				if (old->index == fade_index || first->index == fade_index)
+				{
+					const uint16_t old_color = old->index == fade_index
+						? palette_color_in(video.fade.palette, old, old_pixel) : palette_color(screen, old, old_pixel);
+					const int weight = setup->fade_weight;
+					const int parts = setup->fade_parts;
+
+					red = (red * (parts - weight) + ((old_color & 0x1f) + offsets[old->offsets][0]) * weight) / parts;
+					green = (green * (parts - weight) + (((old_color >> 5) & 0x1f) + offsets[old->offsets][1]) * weight)
+						/ parts;
+					blue = (blue * (parts - weight) + (((old_color >> 10) & 0x1f) + offsets[old->offsets][2]) * weight)
+						/ parts;
+				}
+			}
 			if (first->blend != 0)
 			{
 				int below;
@@ -1621,6 +1930,11 @@ void s32_video_draw_frame(void)
 	int wanted = 0;
 	int drawn = -1;
 
+	video.frames++;
+	video.describing = video.layers_elsewhere && video.mix_place != S32_MIX_HERE;
+	video.drawing = !video.describing || video.mix_place == S32_MIX_BOTH;
+	for (int screen = 0; screen < S32_SCREENS; screen++)
+		video.mixings[screen].mixed = false;
 	for (int screen = 0; screen < S32_SCREENS; screen++)
 		if (bit((uint32_t)video.screens_shown, screen) && s32_display_enabled(screen))
 			for (int index = LAYER_TEXT; index <= LAYER_BITMAP; index++)
@@ -1634,17 +1948,38 @@ void s32_video_draw_frame(void)
 		{
 			for (int y = 0; y < HEIGHT; y++)
 				memset(video.frame[screen][y], 0, (size_t)width * sizeof(video.frame[screen][y][0]));
+			video.mixings[screen].mixed = true;
+			video.mixings[screen].black = true;
 			continue;
 		}
 		if (drawn < 0)
 			drawn = draw_layers(wanted);
+		if (video.fade.left > 0 && video.fade.screen == screen && bit((uint32_t)drawn, LAYER_NBG0 + video.fade.number))
+			draw_zoomed_pages(video.fade.number, video.fade.pages, video.fade.bank, &video.fade.drawn);
 		mix(screen, drawn);
+		if (video.fade.left > 0 && video.fade.screen == screen)
+			video.fade.left--;
 	}
 }
 
 void s32_video_show_screens(int screens)
 {
 	video.screens_shown = screens & ((1 << S32_SCREENS) - 1);
+}
+
+void s32_video_mix_place(s32_mix_place place)
+{
+	video.mix_place = place;
+}
+
+void s32_video_layers_elsewhere(bool elsewhere)
+{
+	video.layers_elsewhere = elsewhere;
+}
+
+const s32_mixing *s32_video_mixing(int screen)
+{
+	return &video.mixings[screen & (S32_SCREENS - 1)];
 }
 
 void s32_video_init_graphics(const s32_graphics *graphics)
@@ -1663,6 +1998,19 @@ void s32_video_init_graphics(const s32_graphics *graphics)
 	video.sprite_rom_words = sprite_rom_words;
 	video.visible.right = 319;
 	video.visible.bottom = HEIGHT - 1;
+	/* (the sprite buffers 0, their marks too: for the GPU, from what it holds) */
+	s32_video_sprite_ops_done();
+	for (int screen = 0; screen < S32_SCREENS; screen++)
+		for (int buffer = 0; buffer < 2; buffer++)
+		{
+			s32_sprite_op *const op = add_sprite_op(S32_SPRITES_ERASE, screen, buffer);
+
+			if (op != NULL)
+			{
+				op->fill = 0;
+				op->marks = true;
+			}
+		}
 	s32_board.sprites_due = s32_video_sprites;
 	s32_board.frame_shown = s32_video_draw_frame;
 }
@@ -1679,7 +2027,7 @@ void s32_video_init(const uint8_t *tiles, size_t tiles_size, const uint8_t *spri
 	   of the row swapped */
 	static const uint8_t byte_of_column[16] = { 0, 0, 2, 2, 1, 1, 3, 3, 4, 4, 6, 6, 5, 5, 7, 7 };
 	const uint32_t count = (uint32_t)(tiles_size / 128);
-	s32_graphics graphics = {0};
+	s32_graphics graphics;
 
 	free(video.image_pens);
 	free((void *)video.image_tiles);
@@ -1716,23 +2064,9 @@ const uint32_t *s32_video_frame(int screen, int *width)
 	return &video.frame[screen & 1][0][0];
 }
 
-#ifndef S32_VIDEO_EXTRA_ELSEWHERE
 void s32_video_use_extra_palette(bool used)
 {
 	video.extra_used = used;
-}
-
-bool s32_video_extra_used(void)
-{
-	return video.extra_used;
-}
-
-bool s32_video_extra_at(int screen, uint32_t index, uint16_t *colour)
-{
-	if (!video.extra_set[screen & 1][index & 0x3fff])
-		return false;
-	*colour = video.extra_palette[screen & 1][index & 0x3fff];
-	return true;
 }
 
 void s32_video_extra_colour(int screen, uint32_t index, uint16_t colour)
@@ -1740,7 +2074,16 @@ void s32_video_extra_colour(int screen, uint32_t index, uint16_t colour)
 	video.extra_palette[screen & 1][index & 0x3fff] = colour;
 	video.extra_set[screen & 1][index & 0x3fff] = true;
 }
-#endif
+
+void s32_video_fade_tilemap(int screen, int number, int frames)
+{
+	video.fade.screen = screen & 1;
+	video.fade.number = number & 1;
+	video.fade.bank = pages_of(video.fade.number, video.fade.pages);
+	memcpy(video.fade.palette, s32_board.palette[video.fade.screen], sizeof(video.fade.palette));
+	video.fade.frames = frames > 0 ? frames : 0;
+	video.fade.left = video.fade.frames;
+}
 
 void s32_video_set_wide_side(int side)
 {
@@ -1763,52 +2106,3 @@ uint64_t s32_video_frame_hash(void)
 					hash = (hash ^ ((video.frame[screen][y][x] >> shift) & 0xff)) * 0x100000001b3ull;
 	return hash;
 }
-
-#ifdef S32_RENDER_CENSUS
-/* One CSV row for the frame just drawn, then the counters start again */
-void s32_video_census_write(FILE *out, uint64_t frame)
-{
-	int tile_colors_all = 0;
-	uint8_t all[512 / 8] = { 0 };
-
-	for (int layer = LAYER_NBG0; layer <= LAYER_NBG3; layer++)
-		for (int i = 0; i < 64; i++)
-			all[i] |= census.tile_colors[layer][i];
-	tile_colors_all = census_count(all, sizeof(all));
-	census.palette_changes = 0;
-	for (int i = 0; i < S32_PALETTE_ENTRIES; i++)
-		if (census.last_palette[i] != s32_board.palette[0][i])
-		{
-			census.palette_changes++;
-			census.last_palette[i] = s32_board.palette[0][i];
-		}
-	if (frame == 0)
-		fprintf(out, "frame,drawn,pri_text,pri_nbg0,pri_nbg1,pri_nbg2,pri_nbg3,pri_bitmap,zoom0x,zoom0y,zoom1x,zoom1y,"
-			"rowscroll2,rowscroll3,rowselect2,rowselect3,clip0,clip1,clip2,clip3,"
-			"colors_nbg0,colors_nbg1,colors_nbg2,colors_nbg3,colors_tiles_all,"
-			"sprites,zoomed,indirect,shadow,bits8,from_ram,clipped,sprite_pixels,sprite_banks,indirect_tables,"
-			"blending,offsets,shadow_mask,grouping,palette_changes\n");
-	fprintf(out, "%llu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d,%d,%d,%d,%d,%d,%d\n",
-		(unsigned long long)frame, census.drawn, census.priorities[LAYER_TEXT], census.priorities[LAYER_NBG0],
-		census.priorities[LAYER_NBG1], census.priorities[LAYER_NBG2], census.priorities[LAYER_NBG3],
-		census.priorities[LAYER_BITMAP], census.zoom_x[0], census.zoom_y[0], census.zoom_x[1], census.zoom_y[1],
-		census.row_scroll[2], census.row_scroll[3], census.row_select[2], census.row_select[3],
-		census.clipped[LAYER_NBG0], census.clipped[LAYER_NBG1], census.clipped[LAYER_NBG2], census.clipped[LAYER_NBG3],
-		census_count(census.tile_colors[LAYER_NBG0], 64), census_count(census.tile_colors[LAYER_NBG1], 64),
-		census_count(census.tile_colors[LAYER_NBG2], 64), census_count(census.tile_colors[LAYER_NBG3], 64),
-		tile_colors_all, census.sprites, census.sprites_zoomed, census.sprites_indirect, census.sprites_shadow,
-		census.sprites_bits8, census.sprites_ram, census.sprites_clipped, census.sprite_pixels,
-		census_count(census.sprite_banks, sizeof(census.sprite_banks)), census.indirect_tables,
-		census.blending, census.offsets_used, census.shadow_mask, census.grouping, census.palette_changes);
-	memset(census.tile_colors, 0, sizeof(census.tile_colors));
-	memset(census.sprite_banks, 0, sizeof(census.sprite_banks));
-	census.sprites = census.sprites_zoomed = census.sprites_indirect = census.sprites_shadow = 0;
-	census.sprites_bits8 = census.sprites_ram = census.sprites_clipped = 0;
-	census.sprite_pixels = 0;
-	census.indirect_tables = 0;
-	memset(census.row_scroll, 0, sizeof(census.row_scroll));
-	memset(census.row_select, 0, sizeof(census.row_select));
-	memset(census.clipped, 0, sizeof(census.clipped));
-	census.zoom_x[0] = census.zoom_x[1] = census.zoom_y[0] = census.zoom_y[1] = 0;
-}
-#endif

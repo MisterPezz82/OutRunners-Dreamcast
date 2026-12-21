@@ -2,9 +2,9 @@
  *    Name:        menu.c
  *    Description: the console's menus on the left seat's screen: PRESS START in the attract mode, the title's
  *                 menu, DELUXE, NETWORK with its rooms, and OPTIONS with its pages
- *    Version:     0.1.6
+ *    Version:     0.1.8
  *    Created:     29-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -21,6 +21,7 @@
 #include "s32/video.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define SCREEN_WIDTH        320
 #define ITEM_COLOUR         0x0090u    /* the font's colours on the title: white, as the game's credits line */
@@ -67,22 +68,22 @@ enum
 	PAGE_CONTROLS,
 	PAGE_NETWORK,
 	PAGE_NAME,
+	PAGE_CODE,          /* JOIN: a room's code, written */
 	PAGE_ROOMS,         /* JOIN: the rooms found */
 	PAGE_ROOM,          /* the room hosted or joined */
-	PAGE_SOUND,         /* OPTIONS' SOUND: VOLUME, MUSIC, EFFECTS and VOICE (issue 57) */
-	PAGE_SCREEN         /* OPTIONS' SCREEN (ORUNNERS_SCREEN_POSITION): where the picture sits on a TV */
+	PAGE_SOUND          /* OPTIONS' SOUND: VOLUME, MUSIC, EFFECTS and VOICE (issue 57) */
 };
 
 static const char *const menu_items[] = { "ARCADE", "2 PLAYERS", "NETWORK", "& KNUCKLES", "OPTIONS", "EXIT" };
 static const char *const deluxe_items[] = { "CLASSIC", "TIME ATTACK", "FULL", "REVERSE", "BACK" };
 static const char *const options_items[] = { "CONTROLS", "DIFFICULTY", "TIME", "VIDEO", "SOUND", "SOUND TEST", "STEERING", "FPS",
-	"2P MUSIC", "SCREEN", "BACK" };
-static const char *const network_items[] = { "HOST", "JOIN", "NAME", "PLAYERS", "BACK" };
+	"2P MUSIC", "BACK" };
+static const char *const network_items[] = { "HOST", "JOIN", "ROOM CODE", "NAME", "PLAYERS", "BACK" };
 /* the letters NAME goes through: the font's (a space shown as _ while it is written) */
 static const char name_letters[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-";
 static const char *const time_stages[TIME_STAGES] = { "PRE-STAGE", "STAGE 1", "STAGE 2", "STAGE 3", "STAGE 4",
 	"FINAL STAGE" };
-static const char *const pixel_kinds[PIXELS_KINDS] = { "SHARP", "SMOOTH", "BILINEAR", "CRT" };
+static const char *const pixel_kinds[PIXELS_KINDS] = { "SHARP", "SMOOTH", "BILINEAR", "CRT", "CRT SOFT" };
 static const char *const wide_kinds[WIDE_KINDS] = { "OFF", "16:9", "20:9", "16:10", "AUTO", "21:9" };
 /* WIDE's values as VIDEO goes through them: AUTO, then the narrowest first */
 static const int wide_order[WIDE_KINDS] = { WIDE_AUTO, WIDE_OFF, WIDE_16_10, WIDE_16_9, WIDE_20_9, WIDE_21_9 };
@@ -97,15 +98,16 @@ static const char *const difficulties[DIFFICULTIES] = { "VERY EASY", "EASIER", "
 enum { MENU_ARCADE, MENU_TWO_PLAYERS, MENU_NETWORK, MENU_DELUXE, MENU_OPTIONS, MENU_EXIT };
 enum { DELUXE_CLASSIC, DELUXE_TIME_ATTACK, DELUXE_FULL, DELUXE_REVERSE, DELUXE_BACK };
 enum { OPTIONS_CONTROLS, OPTIONS_DIFFICULTY, OPTIONS_TIME, OPTIONS_VIDEO, OPTIONS_SOUND, OPTIONS_SOUND_TEST,
-	OPTIONS_STEERING, OPTIONS_FPS, OPTIONS_MUSIC, OPTIONS_SCREEN, OPTIONS_BACK };
-enum { NETWORK_HOST, NETWORK_JOIN, NETWORK_NAME, NETWORK_PLAYERS, NETWORK_BACK };
+	OPTIONS_STEERING, OPTIONS_FPS, OPTIONS_MUSIC, OPTIONS_BACK };
+enum { NETWORK_HOST, NETWORK_JOIN, NETWORK_CODE, NETWORK_NAME, NETWORK_PLAYERS, NETWORK_BACK };
 
 /* The lines a build shows of the title's menu and of OPTIONS: a computer's, all of them. A game device's
    (ORUNNERS_HANDHELD) has no VIDEO, its picture fixed (ports/sdl/main.c); nor CONTROLS where its controls are
-   fixed (the Switch's), but where they may need putting right (ORUNNERS_CONTROLS_PAGE: a handheld's own
-   buttons); nor 2 PLAYERS but where a second player has a controller of their own (ORUNNERS_TWO_PLAYERS: the
-   Switch's, side by side) or the port offers it (console_offer_two_players: a tablet's screen, the two facing
-   each other); nor EXIT where the system leaves games (ORUNNERS_SYSTEM_EXIT: the Switch's HOME) */
+   fixed (a phone's touch controls), but where they may need putting right (ORUNNERS_CONTROLS_PAGE: a handheld's
+   own buttons, the Switch's controllers: issue 72); nor 2 PLAYERS but where a second player has a controller of
+   their own (ORUNNERS_TWO_PLAYERS: the Switch's, side by side) or the port offers it (console_offer_two_players:
+   a tablet's screen, the two facing each other); nor EXIT where the system leaves games (ORUNNERS_SYSTEM_EXIT:
+   the Switch's HOME) */
 static int menu_lines[MENU_EXIT + 1];
 static int menu_line_count;
 #if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_TWO_PLAYERS)
@@ -120,9 +122,7 @@ static void set_menu_lines(void)
 	menu_lines[menu_line_count++] = MENU_ARCADE;
 	if (two_players_offered)
 		menu_lines[menu_line_count++] = MENU_TWO_PLAYERS;
-#ifndef ORUNNERS_NO_NETWORK    /* (a build without the network game: the Dreamcast's) */
 	menu_lines[menu_line_count++] = MENU_NETWORK;
-#endif
 	menu_lines[menu_line_count++] = MENU_DELUXE;
 	menu_lines[menu_line_count++] = MENU_OPTIONS;
 #ifndef ORUNNERS_SYSTEM_EXIT
@@ -137,9 +137,6 @@ static const int options_lines[] = {
 	OPTIONS_DIFFICULTY, OPTIONS_TIME,
 #ifndef ORUNNERS_HANDHELD
 	OPTIONS_VIDEO,
-#endif
-#ifdef ORUNNERS_SCREEN_POSITION
-	OPTIONS_SCREEN,
 #endif
 	OPTIONS_SOUND, OPTIONS_SOUND_TEST, OPTIONS_STEERING, OPTIONS_FPS,
 #if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_TWO_PLAYERS)
@@ -157,6 +154,7 @@ static void set_network_lines(void)
 	network_line_count = 0;
 	network_lines[network_line_count++] = NETWORK_HOST;
 	network_lines[network_line_count++] = NETWORK_JOIN;
+	network_lines[network_line_count++] = NETWORK_CODE;
 	network_lines[network_line_count++] = NETWORK_NAME;
 	if (two_players_offered)
 		network_lines[network_line_count++] = NETWORK_PLAYERS;
@@ -168,21 +166,17 @@ enum { VIDEO_WINDOW, VIDEO_FULL_SCREEN, VIDEO_PIXELS, VIDEO_WIDE, VIDEO_VSYNC, V
 	VIDEO_ITEMS };
 /* SOUND's lines (issue 57: a player's, to hear the radio over the DJ): VOLUME, the whole sound, then MUSIC (the
    songs: the FM chips and the drums' and instruments' samples), EFFECTS (the engines, the tyres, the crashes, the
-   scenery) and VOICE (the DJ and the other voices), each 0 to 10, 5 the game's own (ports/sdl's sound mix) */
-enum { SOUND_VOLUME, SOUND_MUSIC, SOUND_EFFECTS, SOUND_VOICE, SOUND_BACK, SOUND_ITEMS };
-/* SCREEN's lines (a TV's port: the picture's place, as a TV's own controls would set it): HORIZONTAL and
-   VERTICAL, -16 to 16, 0 where the port's video mode puts it; CENTRE back to 0 0 */
-enum { SCREEN_HORIZONTAL, SCREEN_VERTICAL, SCREEN_CENTRE, SCREEN_BACK, SCREEN_ITEMS };
-static const char *const screen_items[SCREEN_ITEMS] = { "HORIZONTAL", "VERTICAL", "CENTRE", "BACK" };
-#define SCREEN_RANGE 16
-static const char *const sound_items[SOUND_ITEMS] = { "VOLUME", "MUSIC", "EFFECTS", "VOICE", "BACK" };
-/* STEERING's lines: CENTRING and SET UP WHEEL a computer's (a racing wheel's; a device's controls are its
-   own), PHONE VIBRATION Android's (its touch controls') */
-enum { STEERING_DEAD_ZONE, STEERING_SENSITIVITY, STEERING_ROTATION,
+   scenery) and VOICE (the DJ and the other voices), each 0 to 10, 5 the game's own (ports/sdl's sound mix); and
+   MUSIC BUTTON, the radio's (issue 61): ARCADE, the cabinet's, or ALL SONGS (console_radio_buttons) */
+enum { SOUND_VOLUME, SOUND_MUSIC, SOUND_EFFECTS, SOUND_VOICE, SOUND_MUSIC_BUTTON, SOUND_BACK, SOUND_ITEMS };
+static const char *const sound_items[SOUND_ITEMS] = { "VOLUME", "MUSIC", "EFFECTS", "VOICE", "MUSIC BUTTON", "BACK" };
+/* STEERING's lines: WHEEL ROTATION, CENTRING and SET UP WHEEL a computer's (a racing wheel's; a device's
+   controls are its own, its sticks' travel the game's wheel's), PHONE VIBRATION Android's (its touch controls') */
+enum { STEERING_DEAD_ZONE, STEERING_SENSITIVITY,
 #ifndef ORUNNERS_HANDHELD
-	STEERING_CENTRING,
+	STEERING_ROTATION, STEERING_CENTRING,
 #endif
-	STEERING_SPEED, STEERING_VIBRATION,
+	STEERING_SPEED, STEERING_VIBRATION, STEERING_TYRE_SLIP,
 #ifdef ORUNNERS_TOUCH
 	STEERING_PHONE_VIBRATION,
 #endif
@@ -190,7 +184,7 @@ enum { STEERING_DEAD_ZONE, STEERING_SENSITIVITY, STEERING_ROTATION,
 	STEERING_SET_UP,
 #endif
 	STEERING_INPUT_TEST, STEERING_BACK, STEERING_ITEMS };
-enum { INPUT_WHEEL, INPUT_GAS, INPUT_BRAKE, INPUT_BACK = INPUT_BRAKE + 2 };
+enum { INPUT_WHEEL, INPUT_GAS, INPUT_BRAKE, INPUT_BACK };    /* (BACK under a gap: line_at) */
 /* CONTROLS' lines: PLAYER, the controls, DEFAULTS, BACK */
 enum { CONTROLS_PLAYER, CONTROLS_FIRST, CONTROLS_DEFAULTS = CONTROLS_FIRST + CONTROLS, CONTROLS_BACK,
 	CONTROLS_LINES };
@@ -210,12 +204,16 @@ static struct
 	bool music;             /* the menu's song asked for */
 	char name[CONSOLE_NAME_LENGTH + 1];    /* NAME: the name being written */
 	int name_at;            /* NAME: the letter being changed */
+	char code[CONSOLE_ROOM_CODE_LENGTH + 1];    /* CODE: the room's code being written, */
+	int code_at;            /* its letter being changed, */
+	int code_room;          /* and JOIN's line of the room */
 } menu = { .controls_waiting = -1 };
 
 console_window console_window_settings = { .window_scale = 2, .pixels = PIXELS_SHARP, .volume = 5, .music_volume = 5,
 	.effects_volume = 5, .voice_volume = 5, .name = "PLAYER",
 	.dead_zone = DEAD_ZONE_NORMAL, .sensitivity = STEERING_NORMAL, .wheel_rotation = WHEEL_ROTATION_GAME,
-	.steering_speed = STEERING_NORMAL, .centring = CENTRING_NORMAL, .vibration = VIBRATION_NORMAL, .vsync = true,
+	.steering_speed = STEERING_NORMAL, .centring = CENTRING_NORMAL, .vibration = VIBRATION_NORMAL,
+	.tyre_slip = TYRE_SLIP_NORMAL, .vsync = true,
 	.phone_vibration = true, .wide = WIDE_AUTO };
 
 const int console_wheel_rotations[WHEEL_ROTATIONS] = { WHEEL_ROTATION_GAME, 360, 450, 540, 720, 900, 1080 };
@@ -241,12 +239,18 @@ static void page_colours(bool network)
 	colours.title = network ? NETWORK_COLOUR : TITLE_COLOUR;
 }
 
+/* BACK, a page's way out: a line's gap above it, apart from the lines it goes back from (issue 73) */
+static bool is_back(const char *name)
+{
+	return strcmp(name, "BACK") == 0;
+}
+
 /* A page's line on its row: its name on the left, its value (if any) on the right, the chosen one in its
-   colour */
+   colour; BACK a row further down */
 static void line_at(int row, bool chosen, const char *name, const char *value)
 {
 	const uint16_t colour = chosen ? colours.chosen : colours.item;
-	const int y = PAGE_Y + 16 + row * PAGE_STEP;
+	const int y = PAGE_Y + 16 + (row + is_back(name)) * PAGE_STEP;
 
 	console_text(48, y, 1, colour, name);
 	if (value)
@@ -321,13 +325,13 @@ static int lines_of(int page)
 		case PAGE_TIME: return TIME_STAGES + 1;
 		case PAGE_SOUND_TEST: return 2;
 		case PAGE_SOUND: return SOUND_ITEMS;
-		case PAGE_SCREEN: return SCREEN_ITEMS;
 		case PAGE_VIDEO: return VIDEO_ITEMS;
 		case PAGE_STEERING: return STEERING_ITEMS;
 		case PAGE_INPUT_TEST: return 1;  /* (BACK alone: the wheel turns past the arrows there) */
 		case PAGE_CONTROLS: return 0;    /* (its grid moves its own way: controls_move) */
 		case PAGE_NETWORK: return network_line_count;
 		case PAGE_NAME: return 0;        /* (its letters move their own way: name_frame) */
+		case PAGE_CODE: return 0;        /* (and the code's: code_frame) */
 		case PAGE_ROOMS: return console_network_room_count() + 1;
 		case PAGE_ROOM: return console_network_hosting() ? 2 : 1;
 		default: return 0;
@@ -438,10 +442,6 @@ static void options_frame(uint32_t pressed)
 				menu.options_choice = menu.choice;
 				open_page(PAGE_VIDEO, 0);
 				return;
-			case OPTIONS_SCREEN:
-				menu.options_choice = menu.choice;
-				open_page(PAGE_SCREEN, 0);
-				return;
 			case OPTIONS_STEERING:
 				menu.options_choice = menu.choice;
 				open_page(PAGE_STEERING, 0);
@@ -469,9 +469,10 @@ static void options_frame(uint32_t pressed)
 			shown = console_window_settings.both_radios ? "< ARCADE >" : "< PLAYER 1 >";
 		line(index, options_items[options_lines[index]], shown);
 	}
-	/* the game's version at the bottom right (of WIDE's wider screen too) */
-	console_text(SCREEN_WIDTH + console_wide_side() - VERSION_MARGIN - console_text_width("V" ORUNNERS_VERSION, 1), VERSION_Y, 1,
-		ITEM_COLOUR, "V" ORUNNERS_VERSION);
+	/* the game's version at the bottom right of the picture shown (WIDE 16:10's and 16:9's frames are wider than
+	   the window shows them: issues 21 and 62) */
+	console_text(SCREEN_WIDTH + console_wide_shown_side() - VERSION_MARGIN - console_text_width("V" ORUNNERS_VERSION, 1),
+		VERSION_Y, 1, ITEM_COLOUR, "V" ORUNNERS_VERSION);
 	darken_page();
 }
 
@@ -500,18 +501,23 @@ static void time_frame(uint32_t pressed)
 	darken_page();
 }
 
-/* SOUND: LEFT and RIGHT change VOLUME, MUSIC, EFFECTS and VOICE, 0 to 10 (5 the game's own), kept in
-   outrunners.ini */
+/* SOUND: LEFT and RIGHT change VOLUME, MUSIC, EFFECTS and VOICE, 0 to 10 (5 the game's own), and MUSIC BUTTON (ACCEPT
+   too), kept in outrunners.ini */
 static void sound_frame(uint32_t pressed)
 {
-	int *const values[SOUND_BACK] = { &console_window_settings.volume, &console_window_settings.music_volume,
+	int *const values[SOUND_MUSIC_BUTTON] = { &console_window_settings.volume, &console_window_settings.music_volume,
 		&console_window_settings.effects_volume, &console_window_settings.voice_volume };
 	const int by = change(pressed);
 	char value[16];
 
-	if (by && menu.choice < SOUND_BACK)
+	if (by && menu.choice < SOUND_MUSIC_BUTTON)
 	{
 		*values[menu.choice] = step(*values[menu.choice], by, 0, 10);
+		console_window_settings.changed = true;
+	}
+	if (menu.choice == SOUND_MUSIC_BUTTON && (by || (pressed & ACTION_BIT(ACTION_ACCEPT))))
+	{
+		console_window_settings.all_songs = !console_window_settings.all_songs;
 		console_window_settings.changed = true;
 	}
 	if ((pressed & ACTION_BIT(ACTION_ACCEPT)) && menu.choice == SOUND_BACK)
@@ -522,45 +528,16 @@ static void sound_frame(uint32_t pressed)
 	page_heading("SOUND");
 	for (int index = 0; index < SOUND_ITEMS; index++)
 	{
-		if (index < SOUND_BACK)
+		const char *shown = NULL;
+
+		if (index < SOUND_MUSIC_BUTTON)
+		{
 			snprintf(value, sizeof(value), "< %d >", *values[index]);
-		line(index, sound_items[index], index < SOUND_BACK ? value : NULL);
-	}
-	darken_page();
-}
-
-/* SCREEN: LEFT and RIGHT move the picture a pixel at a time (HORIZONTAL) or a line (VERTICAL), at once, kept
-   with the settings; CENTRE puts it back */
-static void screen_frame(uint32_t pressed)
-{
-	int *const values[2] = { &console_window_settings.screen_x, &console_window_settings.screen_y };
-	const int by = change(pressed);
-	char value[16];
-
-	if (by && menu.choice <= SCREEN_VERTICAL)
-	{
-		*values[menu.choice] = step(*values[menu.choice], by, -SCREEN_RANGE, SCREEN_RANGE);
-		console_window_settings.changed = true;
-	}
-	if (pressed & ACTION_BIT(ACTION_ACCEPT))
-	{
-		if (menu.choice == SCREEN_CENTRE)
-		{
-			console_window_settings.screen_x = console_window_settings.screen_y = 0;
-			console_window_settings.changed = true;
+			shown = value;
 		}
-		else if (menu.choice == SCREEN_BACK)
-		{
-			open_page(PAGE_OPTIONS, menu.options_choice);
-			return;
-		}
-	}
-	page_heading("SCREEN");
-	for (int index = 0; index < SCREEN_ITEMS; index++)
-	{
-		if (index <= SCREEN_VERTICAL)
-			snprintf(value, sizeof(value), "< %+d >", *values[index]);
-		line(index, screen_items[index], index <= SCREEN_VERTICAL ? value : NULL);
+		else if (index == SOUND_MUSIC_BUTTON)
+			shown = console_window_settings.all_songs ? "< ALL SONGS >" : "< ARCADE >";
+		line(index, sound_items[index], shown);
 	}
 	darken_page();
 }
@@ -670,10 +647,12 @@ static void steering_frame(uint32_t pressed)
 	console_window *window = &console_window_settings;
 	char value[16];
 	const int by = change(pressed);
+#ifndef ORUNNERS_HANDHELD
 	int rotation = 0;
 
 	while (rotation < WHEEL_ROTATIONS - 1 && console_wheel_rotations[rotation] != window->wheel_rotation)
 		rotation++;
+#endif
 	switch (by ? menu.choice : STEERING_ITEMS)
 	{
 		case STEERING_DEAD_ZONE:
@@ -684,15 +663,15 @@ static void steering_frame(uint32_t pressed)
 			window->sensitivity = step(window->sensitivity, by, 1, STEERING_LEVELS);
 			window->changed = true;
 			break;
-		case STEERING_ROTATION:
-			window->wheel_rotation = console_wheel_rotations[step(rotation, by, 0, WHEEL_ROTATIONS - 1)];
-			window->changed = true;
-			break;
 		case STEERING_SPEED:
 			window->steering_speed = step(window->steering_speed, by, 1, STEERING_SPEED_INSTANT);
 			window->changed = true;
 			break;
 #ifndef ORUNNERS_HANDHELD
+		case STEERING_ROTATION:
+			window->wheel_rotation = console_wheel_rotations[step(rotation, by, 0, WHEEL_ROTATIONS - 1)];
+			window->changed = true;
+			break;
 		case STEERING_CENTRING:
 			window->centring = step(window->centring, by * FORCE_STEP, 0, 100);
 			window->changed = true;
@@ -700,6 +679,10 @@ static void steering_frame(uint32_t pressed)
 #endif
 		case STEERING_VIBRATION:
 			window->vibration = step(window->vibration, by * FORCE_STEP, 0, 100);
+			window->changed = true;
+			break;
+		case STEERING_TYRE_SLIP:
+			window->tyre_slip = step(window->tyre_slip, by * FORCE_STEP, 0, 100);
 			window->changed = true;
 			break;
 #ifdef ORUNNERS_TOUCH
@@ -734,9 +717,9 @@ static void steering_frame(uint32_t pressed)
 	line(STEERING_DEAD_ZONE, "DEAD ZONE", value);
 	snprintf(value, sizeof(value), "< %d >", window->sensitivity);
 	line(STEERING_SENSITIVITY, "SENSITIVITY", value);
+#ifndef ORUNNERS_HANDHELD
 	snprintf(value, sizeof(value), "< %d >", window->wheel_rotation);
 	line(STEERING_ROTATION, "WHEEL ROTATION", value);
-#ifndef ORUNNERS_HANDHELD
 	force_value(value, sizeof(value), window->centring);
 	line(STEERING_CENTRING, "CENTRING", value);
 #endif
@@ -747,6 +730,8 @@ static void steering_frame(uint32_t pressed)
 	line(STEERING_SPEED, "SPEED", value);
 	force_value(value, sizeof(value), window->vibration);
 	line(STEERING_VIBRATION, "VIBRATION", value);
+	force_value(value, sizeof(value), window->tyre_slip);
+	line(STEERING_TYRE_SLIP, "TYRE SLIP", value);
 #ifdef ORUNNERS_TOUCH
 	line(STEERING_PHONE_VIBRATION, "PHONE VIBRATION", window->phone_vibration ? "< ON >" : "< OFF >");
 #endif
@@ -994,6 +979,11 @@ static void network_frame(uint32_t pressed)
 		console_network_problem_seen();
 	if (change(pressed) && item == NETWORK_PLAYERS)
 		console_network_set_players(console_network_players() == 1 ? 2 : 1);
+	if ((change(pressed) || (pressed & ACTION_BIT(ACTION_ACCEPT))) && item == NETWORK_CODE)
+	{
+		console_window_settings.room_code = !console_window_settings.room_code;
+		console_window_settings.changed = true;    /* (the port keeps it) */
+	}
 	if (pressed & (ACTION_BIT(ACTION_ACCEPT) | ACTION_BIT(ACTION_START)))
 		switch (item)
 		{
@@ -1015,6 +1005,8 @@ static void network_frame(uint32_t pressed)
 			case NETWORK_PLAYERS:
 				console_network_set_players(console_network_players() == 1 ? 2 : 1);
 				break;
+			case NETWORK_CODE:
+				break;    /* (ON and OFF above) */
 			case NETWORK_BACK:
 				open_page(PAGE_MENU, MENU_LINE(MENU_NETWORK));
 				return;
@@ -1026,6 +1018,8 @@ static void network_frame(uint32_t pressed)
 
 		if (network_lines[index] == NETWORK_NAME)
 			shown = console_window_settings.name;
+		else if (network_lines[index] == NETWORK_CODE)
+			shown = console_window_settings.room_code ? "< ON >" : "< OFF >";
 		else if (network_lines[index] == NETWORK_PLAYERS)
 		{
 			snprintf(value, sizeof(value), "< %d >", console_network_players());
@@ -1034,7 +1028,7 @@ static void network_frame(uint32_t pressed)
 		line(index, network_items[network_lines[index]], shown);
 	}
 	if (problem)
-		centred(PAGE_Y + 16 + (network_line_count + 1) * PAGE_STEP, 1, colours.chosen, problem);
+		centred(PAGE_Y + 16 + (network_line_count + 2) * PAGE_STEP, 1, colours.chosen, problem);    /* (under BACK's gap) */
 	darken_page();
 }
 
@@ -1087,6 +1081,48 @@ static void name_frame(uint32_t pressed)
 	darken_page();
 }
 
+/* CODE: the code of the room chosen in JOIN, written as NAME is (UP and DOWN change the letter, LEFT and RIGHT go
+   to the one beside it); ACCEPT joins the room with it, BACK goes back to JOIN */
+static void code_frame(uint32_t pressed)
+{
+	const char *const letters = console_network_code_letters();
+	const int count = (int)strlen(letters);
+	int x = (SCREEN_WIDTH - CONSOLE_ROOM_CODE_LENGTH * 16) / 2;
+	char shown[2] = { 0, 0 };
+
+	if (!console_network_searching())
+	{
+		open_page(PAGE_NETWORK, NETWORK_LINE(NETWORK_JOIN));
+		return;
+	}
+	if (pressed & ACTION_BIT(ACTION_BACK))
+	{
+		open_page(PAGE_ROOMS, menu.code_room);
+		return;
+	}
+	if (pressed & (ACTION_BIT(ACTION_ACCEPT) | ACTION_BIT(ACTION_START)))
+	{
+		console_network_join_chosen(menu.code);
+		open_page(PAGE_ROOM, 0);
+		return;
+	}
+	if (pressed & (ACTION_BIT(ACTION_UP) | ACTION_BIT(ACTION_DOWN)))
+	{
+		const char *const at = strchr(letters, menu.code[menu.code_at]);
+
+		menu.code[menu.code_at] = letters[step(at ? (int)(at - letters) : 0, (pressed & ACTION_BIT(ACTION_UP)) ? 1 : -1,
+			0, count - 1)];
+	}
+	menu.code_at = step(menu.code_at, change(pressed), 0, CONSOLE_ROOM_CODE_LENGTH - 1);
+	page_heading("ROOM CODE");
+	for (int at = 0; at < CONSOLE_ROOM_CODE_LENGTH; at++, x += 16)
+	{
+		shown[0] = menu.code[at];
+		console_text(x, PAGE_Y + 40, 2, at == menu.code_at ? colours.chosen : colours.item, shown);
+	}
+	darken_page();
+}
+
 /* JOIN: the rooms the local network has (their host's name, their devices), and BACK */
 static void rooms_frame(uint32_t pressed)
 {
@@ -1108,6 +1144,17 @@ static void rooms_frame(uint32_t pressed)
 	if ((pressed & (ACTION_BIT(ACTION_ACCEPT) | ACTION_BIT(ACTION_START))) && menu.choice < rooms
 		&& !console_network_room_full(menu.choice))
 	{
+		if (console_network_room_coded(menu.choice))
+		{
+			/* (its code first: the first letter in each place) */
+			console_network_choose_room(menu.choice);
+			memset(menu.code, console_network_code_letters()[0], CONSOLE_ROOM_CODE_LENGTH);
+			menu.code[CONSOLE_ROOM_CODE_LENGTH] = '\0';
+			menu.code_at = 0;
+			menu.code_room = menu.choice;
+			open_page(PAGE_CODE, 0);
+			return;
+		}
 		console_network_join(menu.choice);
 		open_page(PAGE_ROOM, 0);
 		return;
@@ -1130,7 +1177,7 @@ static void room_frame(uint32_t pressed)
 	const bool host = console_network_hosting();
 	const int members = console_network_member_count();
 	const int y = PAGE_Y + 16 + 5 * PAGE_STEP;    /* (under four devices and a gap) */
-	char text[32];
+	char text[32], code[CONSOLE_ROOM_CODE_LENGTH + 1];
 
 	if (!console_network_in_room())
 	{
@@ -1150,7 +1197,14 @@ static void room_frame(uint32_t pressed)
 		console_network_start();    /* (the race on the left seat's next frame: check_game_start) */
 		return;
 	}
-	page_heading(console_network_joining() ? "JOINING" : "ROOM");
+	if (console_network_code(code))
+	{
+		/* (a room with a code: the code in its heading, for its players to tell the others) */
+		snprintf(text, sizeof(text), "%s %s", console_network_joining() ? "JOINING" : "ROOM", code);
+		page_heading(text);
+	}
+	else
+		page_heading(console_network_joining() ? "JOINING" : "ROOM");
 	for (int index = 0; index < members; index++)
 	{
 		console_network_member(index, text, sizeof(text));
@@ -1171,21 +1225,21 @@ static void room_frame(uint32_t pressed)
 }
 
 /* The title's menu and DELUXE: their lines centred under the logo, over a shadow (the items lines lists, or
-   all of them) */
+   all of them); DELUXE's BACK a line further down, as on the pages */
 static void list_frame(const char *const *items, const int *lines, int count)
 {
-	const int height = count * ITEM_STEP;
-	int widest = 0;
+	int widest = 0, row = 0;
 
-	for (int index = 0; index < count; index++)
+	for (int index = 0; index < count; index++, row++)
 	{
 		const char *const name = items[lines ? lines[index] : index];
 		const int width = console_text_width(name, 1);
 
 		widest = width > widest ? width : widest;
-		centred(MENU_Y + index * ITEM_STEP, 1, index == menu.choice ? CHOSEN_COLOUR : ITEM_COLOUR, name);
+		row += is_back(name);
+		centred(MENU_Y + row * ITEM_STEP, 1, index == menu.choice ? CHOSEN_COLOUR : ITEM_COLOUR, name);
 	}
-	console_shade((SCREEN_WIDTH - widest) / 2 - 24, MENU_Y - 8, widest + 48, height + 11);
+	console_shade((SCREEN_WIDTH - widest) / 2 - 24, MENU_Y - 8, widest + 48, row * ITEM_STEP + 11);
 }
 
 /* ---- the frame ---- */
@@ -1194,7 +1248,6 @@ static void list_frame(const char *const *items, const int *lines, int count)
 static bool options_page(int page)
 {
 	return page == PAGE_OPTIONS || page == PAGE_TIME || page == PAGE_SOUND_TEST || page == PAGE_SOUND || page == PAGE_VIDEO
-		|| page == PAGE_SCREEN
 		|| page == PAGE_STEERING || page == PAGE_INPUT_TEST || page == PAGE_WHEEL_SETUP || page == PAGE_CONTROLS;
 }
 
@@ -1215,6 +1268,11 @@ static void draw_signature(void)
 void console_offer_two_players(bool offered)
 {
 	two_players_offered = offered;
+}
+
+bool console_menu_open(void)
+{
+	return menu.page != PAGE_NONE;
 }
 
 int console_menu_frame(uint32_t mode)
@@ -1270,7 +1328,7 @@ int console_menu_frame(uint32_t mode)
 	if (!menu.music)
 	{
 		menu.music = true;
-		queue_sound((uint8_t)(radio_songs[MENU_SONG] >> 24));
+		queue_sound(radio_songs[MENU_SONG].sound);
 	}
 	if ((menu.page == PAGE_MENU || menu.page == PAGE_DELUXE)
 		&& (pressed & (ACTION_BIT(ACTION_UP) | ACTION_BIT(ACTION_DOWN) | ACTION_BIT(ACTION_ACCEPT)
@@ -1370,8 +1428,8 @@ int console_menu_frame(uint32_t mode)
 
 	/* NETWORK and its pages (in their own colours), and OPTIONS and its, over the title's opening */
 	hold_title(true);
-	page_colours(menu.page == PAGE_NETWORK || menu.page == PAGE_NAME || menu.page == PAGE_ROOMS
-		|| menu.page == PAGE_ROOM);
+	page_colours(menu.page == PAGE_NETWORK || menu.page == PAGE_NAME || menu.page == PAGE_CODE
+		|| menu.page == PAGE_ROOMS || menu.page == PAGE_ROOM);
 	switch (menu.page)
 	{
 		case PAGE_NETWORK:
@@ -1382,6 +1440,9 @@ int console_menu_frame(uint32_t mode)
 			return MENU_NOTHING;
 		case PAGE_NAME:
 			name_frame(pressed);
+			return MENU_NOTHING;
+		case PAGE_CODE:
+			code_frame(pressed);
 			return MENU_NOTHING;
 		case PAGE_ROOMS:
 			rooms_frame(pressed);
@@ -1415,7 +1476,6 @@ int console_menu_frame(uint32_t mode)
 		case PAGE_TIME: time_frame(pressed); break;
 		case PAGE_SOUND_TEST: sound_test_frame(pressed); break;
 		case PAGE_SOUND: sound_frame(pressed); break;
-		case PAGE_SCREEN: screen_frame(pressed); break;
 		case PAGE_VIDEO: video_frame(pressed); break;
 		case PAGE_STEERING: steering_frame(pressed); break;
 		case PAGE_INPUT_TEST: input_test_frame(pressed); break;

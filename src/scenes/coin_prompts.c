@@ -3,7 +3,7 @@
  *    Description: the prompts for coins and the ignition key, and the credits shown
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -14,13 +14,13 @@
 /* The prompt at the bottom of the title, the car presentations and the demo races, and its text on the
    cabinet's LCD; ends at once in game mode 6 (screen game_mode). Every 30 frames (round_frames): a
    little car crosses the message (coin_prompt_car with this round's car; next_car then steps through the
-   eight, from screen car_number) and the message by the seat (seat1_credits and seat1_coin_units for
-   screen 1, seat2_credits and seat2_coin_units for screen 2): with free play (free_play) or a credit
-   message 2, TURN THE IGNITION KEY (coin_prompt_start_key_prompt); else message 1 with coins in toward a
-   credit or 0, a coin_prompt_message in the car's colour (INSERT COIN(S)). Each frame the LCD's text to
-   scroll (screen lcd_scroll_request) is the message's (coin_prompt_lcd_texts: Insert Coin(s), Insert
-   More Coin(s), Turn the Ignition Key), except in game modes 6 and 7 or while a text scrolls
-   (lcd_scroll). */
+   eight, from screen car_number) and the message by the seat (seat_credits[0].credits and
+   seat_credits[0].coin_units for screen 1, seat_credits[1].credits and seat_credits[1].coin_units for
+   screen 2): with free play (free_play) or a credit message 2, TURN THE IGNITION KEY
+   (coin_prompt_start_key_prompt); else message 1 with coins in toward a credit or 0, a
+   coin_prompt_message in the car's colour (INSERT COIN(S)). Each frame the LCD's text to scroll (screen
+   lcd_scroll_request) is the message's (coin_prompt_lcd_texts: Insert Coin(s), Insert More Coin(s), Turn
+   the Ignition Key), except in game modes 6 and 7 or while a text scrolls (lcd_scroll). */
 void coin_prompt_update(void)
 {
 	uint8_t coin_units = 0, credits = 0, first_piece = 0, message = 0;
@@ -45,8 +45,8 @@ void coin_prompt_update(void)
 		current_object->coin_prompt.round_frames = round_frames - 1u;
 		if (round_frames != 1u)
 		{
-			if (screen->game_mode != 6u && screen->game_mode != 7u && screen->lcd_scroll == 0u)
-				screen->lcd_scroll_request = coin_prompt_lcd_texts[current_object->coin_prompt.message];
+			if (screen->game_mode != 6u && screen->game_mode != 7u && host_of(screen)->lcd_scroll == NULL && screen->lcd_scroll_spaces == 0u)
+				host_of(screen)->lcd_scroll_request = coin_prompt_lcd_texts[current_object->coin_prompt.message];
 			return;
 		}
 		break;
@@ -71,12 +71,12 @@ void coin_prompt_update(void)
 		switch (screen->index)
 		{
 		case 0:
-			credits = game->seat1_credits;
-			coin_units = world->seat1_coin_units;
+			credits = game->seat_credits[0].credits;
+			coin_units = game->seat_credits[0].coin_units;
 			break;
 		case 1:
-			credits = game->seat2_credits;
-			coin_units = world->seat2_coin_units;
+			credits = game->seat_credits[1].credits;
+			coin_units = game->seat_credits[1].coin_units;
 			break;
 		}
 		if (credits != 0u)
@@ -87,8 +87,8 @@ void coin_prompt_update(void)
 			object = coin_prompt_start_key_prompt(piece_count, first_piece);
 			current_object->coin_prompt.message = message;
 			object->car_colour = current_object->coin_prompt.car;
-			if (screen->game_mode != 6u && screen->game_mode != 7u && screen->lcd_scroll == 0u)
-				screen->lcd_scroll_request = coin_prompt_lcd_texts[current_object->coin_prompt.message];
+			if (screen->game_mode != 6u && screen->game_mode != 7u && host_of(screen)->lcd_scroll == NULL && screen->lcd_scroll_spaces == 0u)
+				host_of(screen)->lcd_scroll_request = coin_prompt_lcd_texts[current_object->coin_prompt.message];
 			return;
 		}
 		if (coin_units != 0u)
@@ -97,18 +97,18 @@ void coin_prompt_update(void)
 			message = 0u;
 		object = start_object();
 		object->handler = FUNCTION_coin_prompt_message_update;
-		object->coin_prompt_message.prompt = address_of(current_object);
+		host_of(object)->coin_prompt_message.prompt = current_object;
 		object->coin_prompt_message.message = message;
 	}
 	current_object->coin_prompt.message = message;
 	object->car_colour = current_object->coin_prompt.car;
-	if (screen->game_mode != 6u && screen->game_mode != 7u && screen->lcd_scroll == 0u)
-		screen->lcd_scroll_request = coin_prompt_lcd_texts[current_object->coin_prompt.message];
+	if (screen->game_mode != 6u && screen->game_mode != 7u && host_of(screen)->lcd_scroll == NULL && screen->lcd_scroll_spaces == 0u)
+		host_of(screen)->lcd_scroll_request = coin_prompt_lcd_texts[current_object->coin_prompt.message];
 }
 
 /* The little car that drives across the prompt from right to left each round (coin_prompt starts it):
    one of the eight cars (car) at a quarter of its size, 14 a frame, ending at the left edge. */
-void coin_prompt_car_drive(void)
+void CONSOLE_ORIGINAL(coin_prompt_car_drive)(void)
 {
 	uint32_t animation = 0;
 	uint16_t x = 0;
@@ -150,7 +150,7 @@ void CONSOLE_ORIGINAL(coin_prompt_message_update)(void)
 	uint32_t animation = 0;
 	uint8_t frames = 0, frames_2 = 0, frames_3 = 0;
 
-	if (OBJECT(current_object->coin_prompt_message.prompt)->coin_prompt.message != current_object->coin_prompt_message.message)
+	if (host_of(current_object)->coin_prompt_message.prompt->coin_prompt.message != current_object->coin_prompt_message.message)
 	{
 		current_object->flags = 0u;
 		return;
@@ -202,7 +202,7 @@ void CONSOLE_ORIGINAL(coin_prompt_message_update)(void)
 		current_object->flags = 0u;
 		return;
 	}
-	animation_advance(0u);
+	animation_advance();
 	frames_3 = current_object->coin_prompt_message.frames;
 	current_object->coin_prompt_message.frames = frames_3 - 1u;
 	if (frames_3 != 1u)
@@ -262,12 +262,12 @@ void CONSOLE_ORIGINAL(ignition_key_prompt_update)(void)
 			current_object->flags = 0u;
 			return;
 		}
-		animation_advance(0u);
+		animation_advance();
 		draw_object(0u);
 		return;
 	}
 	current_object->draw_mode = 0u;
-	piece = rom_pointer(ignition_key_prompt_pieces_ADDRESS + ((uint32_t)current_object->ignition_key_prompt.piece << 4));
+	piece = &ignition_key_prompt_pieces[current_object->ignition_key_prompt.piece];
 	animation = piece->animation;
 	animation_start(animation);
 	current_object->palette = piece->palette;
@@ -278,20 +278,20 @@ void CONSOLE_ORIGINAL(ignition_key_prompt_update)(void)
 	current_object->depth_layer = piece->depth_layer;
 	current_object->ignition_key_prompt.frames_left = piece->frames_left;
 	current_object->state++;
-	animation_advance(0u);
+	animation_advance();
 	draw_object(0u);
 }
 
 /* The credits line under the prompt (title, car presentations, demo races); ends in game mode 6. With
-   free play (free_play) FREE PLAY; otherwise, for the screen's seat (seat1_credits and seat1_coin_units
-   for screen 1, seat2_credits and seat2_coin_units for screen 2): Credit (0 or 1) or Credits and the
-   number of credits in the font's digits (tens at x AC when there are, units at B4), and while coins are
-   in toward the next credit the coins and the coins a credit costs (coins_per_credit) as a fraction (C0
-   and C8), each drawn with credit_display_digit. */
+   free play (free_play) FREE PLAY; otherwise, for the screen's seat (seat_credits[0].credits and
+   seat_credits[0].coin_units for screen 1, seat_credits[1].credits and seat_credits[1].coin_units for
+   screen 2): Credit (0 or 1) or Credits and the number of credits in the font's digits (tens at x AC
+   when there are, units at B4), and while coins are in toward the next credit the coins and the coins a
+   credit costs (coins_per_credit) as a fraction (C0 and C8), each drawn with credit_display_digit. */
 void CONSOLE_ORIGINAL(credit_display_update)(void)
 {
-	uint8_t coin_units = 0, coin_units_shown = 0, credits = 0, units = 0;
-	uint32_t text = 0;
+	uint8_t coin_units = 0, coin_units_shown = 0, credits = 0, tens = 0, units = 0;
+	const struct sprite_text_record *text = NULL;
 	uint32_t credits_kept = 0, coin_units_kept = 0;
 
 	switch (current_object->state)
@@ -305,15 +305,15 @@ void CONSOLE_ORIGINAL(credit_display_update)(void)
 		if (game->eeprom.settings.free_play != 0u)
 		{
 			current_object->state++;
-			text = credit_free_play_text_ADDRESS;
-			draw_text(rom_pointer(text));
+			text = credit_free_play_text;
+			draw_text(text->x, text->y, text->attribute, text->characters);
 			return;
 		}
 		current_object->state += 2u;
 		break;
 	case 1:
-		text = credit_free_play_text_ADDRESS;
-		draw_text(rom_pointer(text));
+		text = credit_free_play_text;
+		draw_text(text->x, text->y, text->attribute, text->characters);
 		return;
 	case 2:
 		break;
@@ -321,35 +321,35 @@ void CONSOLE_ORIGINAL(credit_display_update)(void)
 	switch (screen->index)
 	{
 	case 0:
-		credits = game->seat1_credits;
-		coin_units = world->seat1_coin_units;
+		credits = game->seat_credits[0].credits;
+		coin_units = game->seat_credits[0].coin_units;
 		break;
 	case 1:
-		credits = game->seat2_credits;
-		coin_units = world->seat2_coin_units;
+		credits = game->seat_credits[1].credits;
+		coin_units = game->seat_credits[1].coin_units;
 		break;
 	}
 	if (credits < 2u)
-		text = credit_singular_text_ADDRESS;
+		text = credit_singular_text;
 	else
-		text = credit_plural_text_ADDRESS;
+		text = credit_plural_text;
 	credits_kept = credits;
 	coin_units_kept = coin_units;
-	draw_text(rom_pointer(text));
+	draw_text(text->x, text->y, text->attribute, text->characters);
 	coin_units_shown = (uint8_t)coin_units_kept;
 	units = (uint8_t)credits_kept;
-	r12 &= ~0xFFu;
+	tens = 0u;
 	current_object->y = 0xCFu;
 	current_object->depth_layer = 0x19Eu;
 	while ((int8_t)units >= 0xA)
 	{
 		units -= 0xAu;
-		r12 = (r12 & ~0xFFu) | (uint8_t)(r12 + 1u);
+		tens++;
 	}
-	if ((uint8_t)r12 != 0u)
+	if (tens != 0u)
 	{
 		current_object->credit_display.digit_kind = 0u;
-		current_object->credit_display.digit = credit_digit_characters[(uint8_t)r12];
+		current_object->credit_display.digit = credit_digit_characters[tens];
 		current_object->x = 0xACu;
 		credit_display_digit();
 	}

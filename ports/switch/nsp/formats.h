@@ -69,8 +69,9 @@ int section_from_romfs(const buffer *romfs, nca_section *section);
 int nca_build(const nca_keys *keys, uint8_t content_type, uint64_t title_id, nca_section *sections, int count,
 	buffer *out, uint8_t hash[32]);
 
-/* An application's content meta: its program and control NCAs, by their hashes and sizes */
-int cnmt_build(uint64_t title_id, const uint8_t program_hash[32], uint64_t program_size,
+/* An application's content meta: its title's version and its program and control NCAs, by their hashes and
+   sizes */
+int cnmt_build(uint64_t title_id, uint32_t version, const uint8_t program_hash[32], uint64_t program_size,
 	const uint8_t control_hash[32], uint64_t control_size, buffer *out);
 
 #endif

@@ -3,7 +3,7 @@
  *    Description: the objects: the object loop, starting and freeing objects and their lists, the random numbers
  *    Version:     0.1.0
  *    Created:     12-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    OutRunners (arcade, Sega System Multi 32): the game's V70 program decompiled into C by
@@ -19,17 +19,23 @@ void clear_objects(void)
 {
 	uint32_t halfword_count = 0;
 
-	move_halfwords(address_of(screen) - 0x7FF0u, zero_block_ADDRESS, 0x7Cu);
-	OBJECT_AREA(address_of(screen) - 0x8000u)->list = address_of(screen) - 0x7E00u;
-	OBJECT_AREA(address_of(screen) - 0x8000u)->list_first = address_of(screen) - 0x7DFEu;
-	OBJECT_AREA(address_of(screen) - 0x8000u)->list_end = address_of(screen) - 0x7DFEu;
-	OBJECT_AREA(address_of(screen) - 0x8000u)->next_list = address_of(screen) - 0x7D00u;
-	halfword_count = (uint8_t)OBJECT_LIST(address_of(screen) - 0x7E00u)->count;
+	memset(object_area_of(screen)->slots, 0, sizeof object_area_of(screen)->slots);
+	object_area_of(screen)->spare_object.flags = 0u;
+	object_area_of(screen)->spare_object.flags_high = 0u;
+	object_area_of(screen)->spare_object.flags_upper = 0u;
+	object_area_of(screen)->spare_object.handler = 0u;
+	host_of(object_area_of(screen))->frame_list = &object_area_of(screen)->object_lists[0];
+	host_of(object_area_of(screen))->list_first = &host_of(&object_area_of(screen)->object_lists[0])->objects[0];
+	host_of(object_area_of(screen))->list_end = &host_of(&object_area_of(screen)->object_lists[0])->objects[0];
+	host_of(object_area_of(screen))->next_frame_list = &object_area_of(screen)->object_lists[1];
+	halfword_count = (uint8_t)object_area_of(screen)->object_lists[0].count;
 	halfword_count = (uint16_t)(halfword_count + 1u);
-	move_halfwords(address_of(screen) - 0x7E00u, zero_block_ADDRESS, halfword_count);
-	halfword_count = (uint8_t)OBJECT_LIST(address_of(screen) - 0x7D00u)->count;
+	memset(&object_area_of(screen)->object_lists[0], 0, halfword_count * 2u);
+	host_clear(&object_area_of(screen)->object_lists[0], halfword_count * 2u);
+	halfword_count = (uint8_t)object_area_of(screen)->object_lists[1].count;
 	halfword_count = (uint16_t)(halfword_count + 1u);
-	move_halfwords(address_of(screen) - 0x7D00u, zero_block_ADDRESS, halfword_count);
+	memset(&object_area_of(screen)->object_lists[1], 0, halfword_count * 2u);
+	host_clear(&object_area_of(screen)->object_lists[1], halfword_count * 2u);
 	screen->palette_upload_count &= 0xFFFF0000u;
 }
 
@@ -39,48 +45,41 @@ void clear_objects(void)
    and the two lists swap. */
 void run_objects(void)
 {
-	uint32_t blocks_left = 0, count = 0, zero_high = 0, zero_low = 0;
-	uint16_t *list_entry = NULL;
-	struct object_list_block *list_block = NULL;
-	uint32_t next_list = 0;
+	uint32_t blocks_left = 0, count = 0;
+	struct object **list_entry = NULL;
+	struct object_list *next_frame_list = NULL;
 
-	current_object = pointer_to(address_of(screen));
-	list_entry = pointer_to(OBJECT_AREA(address_of(screen) - 0x8000u)->list + 2u);
-	OBJECT_LIST(OBJECT_AREA(address_of(screen) - 0x8000u)->next_list)->count = 0u;
+	list_entry = &host_of(host_of(object_area_of(screen))->frame_list)->objects[0];
+	host_of(object_area_of(screen))->next_frame_list->count = 0u;
 	for (;;)
 	{
-		current_object = pointer_to(LINKED(address_of(current_object), list_entry[0]));
+		current_object = list_entry[0];
 		list_entry++;
-		if ((uint16_t)address_of(current_object) == 0u)
+		if (current_object == NULL)
+		{
+			current_object = (struct object *)object_area_of(screen);
 			break;
+		}
 		if ((current_object->flags & 1u) != 0u)
 		{
 			call_function(current_object->handler);
-			next_list = OBJECT_AREA(address_of(screen) - 0x8000u)->next_list;
-			OBJECT_LIST(next_list)->count++;
-			OBJECT_LIST(OBJECT_AREA(address_of(screen) - 0x8000u)->next_list)->objects[(int32_t)(OBJECT_LIST(OBJECT_AREA(address_of(screen) - 0x8000u)->next_list)->count - 1u)] = address_of(current_object);
+			next_frame_list = host_of(object_area_of(screen))->next_frame_list;
+			next_frame_list->count++;
+			host_of(host_of(object_area_of(screen))->next_frame_list)->objects[(int32_t)(host_of(object_area_of(screen))->next_frame_list->count - 1u)] = current_object;
 			continue;
 		}
-		OBJECT_AREA(address_of(screen) - 0x8000u)->slots[current_object->slot] = 0u;
+		object_area_of(screen)->slots[current_object->slot] = 0u;
 	}
-	list_block = pointer_to(OBJECT_AREA(address_of(screen) - 0x8000u)->list);
-	blocks_left = list_block->count;
+	blocks_left = host_of(object_area_of(screen))->frame_list->count;
 	blocks_left = (uint16_t)(blocks_left + 4u);
 	blocks_left = blocks_left >> 2;
-	zero_low = 0u;
-	zero_high = 0u;
-	do
-	{
-		list_block->low = zero_low;
-		list_block->high = zero_high;
-		blocks_left--;
-		list_block = list_block + 1;
-	} while (blocks_left != 0u);
-	OBJECT_AREA(address_of(screen) - 0x8000u)->list ^= 0x100u;
-	OBJECT_AREA(address_of(screen) - 0x8000u)->next_list ^= 0x100u;
-	count = OBJECT_LIST(OBJECT_AREA(address_of(screen) - 0x8000u)->list)->count;
-	OBJECT_AREA(address_of(screen) - 0x8000u)->list_first = OBJECT_AREA(address_of(screen) - 0x8000u)->list + 2u;
-	OBJECT_AREA(address_of(screen) - 0x8000u)->list_end = OBJECT_AREA(address_of(screen) - 0x8000u)->list_first + count * 2u;
+	memset(host_of(object_area_of(screen))->frame_list, 0, blocks_left * sizeof (struct object_list_block));
+	host_clear(host_of(object_area_of(screen))->frame_list, blocks_left * sizeof (struct object_list_block));
+	host_of(object_area_of(screen))->frame_list = &object_area_of(screen)->object_lists[(host_of(object_area_of(screen))->frame_list - object_area_of(screen)->object_lists) ^ 1];
+	host_of(object_area_of(screen))->next_frame_list = &object_area_of(screen)->object_lists[(host_of(object_area_of(screen))->next_frame_list - object_area_of(screen)->object_lists) ^ 1];
+	count = host_of(object_area_of(screen))->frame_list->count;
+	host_of(object_area_of(screen))->list_first = &host_of(host_of(object_area_of(screen))->frame_list)->objects[0];
+	host_of(object_area_of(screen))->list_end = host_of(object_area_of(screen))->list_first + count;
 }
 
 /* Takes the first free object slot of the screen (FF into its byte at screen - 7FF0), clears its 100
@@ -89,34 +88,30 @@ void run_objects(void)
 struct object *start_object(void)
 {
 	uint32_t zero = 0;
-	uint32_t free_flag = 0, free_index = 0;
+	uint32_t free_index = 0;
 	struct object *object = NULL;
-	uint32_t *object_bytes = NULL;
-	uint32_t list = 0;
+	uint8_t *free_flag = NULL;
+	struct object_list *frame_list = NULL;
 
-	search_bytes(address_of(screen) - 0x7FF0u, 0x7Cu, 0u, 1u, &free_index, &free_flag);
+	free_index = 0u;
+	while (free_index < 0x7Cu && object_area_of(screen)->slots[free_index] != 0u)
+		free_index++;
+	free_flag = &object_area_of(screen)->slots[free_index];
 	zero = free_index == 0x7Cu;
 	if (zero)
 	{
-		object = pointer_to(address_of(screen) - 0x7F00u);
+		object = &object_area_of(screen)->spare_object;
 		return object;
 	}
-	OBJECT_SLOT_FLAGS(free_flag)[0] = 0xFFu;
-	object = pointer_to(address_of(screen) - 0x7C00u + (free_index << 8));
-	object_bytes = pointer_to(address_of(object));
-	for (uint32_t repeat = 0; repeat < 31u; repeat++)
-	{
-		object_bytes[0] = 0u;
-		object_bytes[1] = 0u;
-		object_bytes += 2;
-	}
-	object_bytes[0] = 0u;
-	object_bytes[1] = 0u;
+	free_flag[0] = 0xFFu;
+	object = &object_area_of(screen)->objects[free_index];
+	memset(object, 0, sizeof *object);
+	host_clear(object, sizeof *object);
 	object->flags |= 1u;
 	object->slot = free_index;
-	list = OBJECT_AREA(address_of(screen) - 0x8000u)->list;
-	OBJECT_LIST(list)->count++;
-	OBJECT_LIST(OBJECT_AREA(address_of(screen) - 0x8000u)->list)->objects[(int32_t)(OBJECT_LIST(OBJECT_AREA(address_of(screen) - 0x8000u)->list)->count - 1u)] = address_of(object);
+	frame_list = host_of(object_area_of(screen))->frame_list;
+	frame_list->count++;
+	host_of(host_of(object_area_of(screen))->frame_list)->objects[(int32_t)(host_of(object_area_of(screen))->frame_list->count - 1u)] = object;
 	return object;
 }
 
@@ -128,18 +123,23 @@ struct object *start_object(void)
 uint32_t reserve_object_slot(void)
 {
 	uint32_t zero = 0;
-	uint32_t free_flag = 0, free_index = 0, object = 0;
+	uint32_t free_index = 0, object = 0;
+	uint8_t *free_flag = NULL;
 
-	search_bytes(address_of(screen) - 0x7FF0u, 0x7Cu, 0u, 1u, &free_index, &free_flag);
+	free_index = 0u;
+	while (free_index < 0x7Cu && object_area_of(screen)->slots[free_index] != 0u)
+		free_index++;
+	free_flag = &object_area_of(screen)->slots[free_index];
 	zero = free_index == 0x7Cu;
 	if (zero)
 	{
-		object = address_of(screen) - 0x7F00u;
+		object = address_of(&object_area_of(screen)->spare_object);
 		return object;
 	}
-	OBJECT_SLOT_FLAGS(free_flag)[0] = 0xFFu;
-	object = LINKED(free_flag, (uint16_t)(free_flag << 8));
-	move_halfwords(object, zero_block_ADDRESS, 0x80u);
+	free_flag[0] = 0xFFu;
+	object = LINKED(address_of(free_flag), (uint16_t)(address_of(free_flag) << 8));
+	set_halfwords(object, 0x80u, 0u);
+	host_clear(ram(object), 0x100u);
 	return object;
 }
 
@@ -148,12 +148,12 @@ uint32_t reserve_object_slot(void)
    n + 4, for reserve_object_slot's slot n slot n + 10. */
 void free_object_slot(uint16_t object)
 {
-	OBJECT_AREA(address_of(screen) - 0x8000u)->slots[(uint16_t)object >> 8] = 0u;
+	object_area_of(screen)->slots[(uint16_t)object >> 8] = 0u;
 }
 
 /* Starts an object for each handler of the list R10 (a 32-bit count, then the handlers: the
    object_handlers_* tables), each with its place in the list at 9, and returns the last one. Used by the
-   game modes (game_mode_car_presentation, game_mode_ranking, game_mode_play, initialise_board...),
+   game modes (game_mode_car_presentation, game_mode_ranking, game_mode_play, initialise_devices...),
    name_entry and ranking. */
 struct object *start_object_list(const uint32_t *handler_list)
 {
