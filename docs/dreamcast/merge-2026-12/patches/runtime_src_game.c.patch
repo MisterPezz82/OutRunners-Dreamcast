@@ -1,0 +1,36 @@
+diff --git a/92cd8f4c154530623cd0da7e27f2bcb5e3cc5165 b/runtime/src/game.c
+index 92cd8f4..016abc2 100644
+--- a/92cd8f4c154530623cd0da7e27f2bcb5e3cc5165
++++ b/runtime/src/game.c
+@@ -12,6 +12,7 @@
+  *    Behavior follows MAME's V60 core (src/devices/cpu/v60/v60.cpp, op12.hxx, op7a.hxx;
+  *    Farfetch'd, R. Belmont) and the frame timing of tools/core/system32/reference/s32ref.cpp.
+  */
++#include <stdbool.h>
+ #include "game/support.h"
+ #include "host/tasks.h"
+ #include "s32/byte_order.h"
+@@ -139,16 +140,21 @@ void world_ram_end(void)
+ 		world_unproject();
+ }
+ 
++/* (the Dreamcast port: false, as it neither hashes nor dumps the state at a frame's end, and the projection
++   there and back is about half a millisecond of its frame) */
++bool world_project_at_frame_end = true;
++
+ void frame_end(void)
+ {
+ 	frames++;
+-	if (world_ram_depth == 0)
++	const bool project = world_ram_depth == 0 && world_project_at_frame_end;
++	if (project)
+ 		world_project();    /* (the port hashes the state and dumps it there) */
+ 	if (program_frame_done)
+ 		program_frame_done();
+ 	/* and back: the projection also puts the code's addresses in place of the function numbers the C
+ 	   keeps in the work RAM (the objects' handlers), which the C goes on reading */
+-	if (world_ram_depth == 0)
++	if (project)
+ 		world_unproject();
+ }
+ 

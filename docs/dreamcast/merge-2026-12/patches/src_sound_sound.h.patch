@@ -1,0 +1,13 @@
+diff --git a/f7c4ad140b6b66f35c7ffe37fce803ed6e70f894 b/src/sound/sound.h
+index f7c4ad1..50b78a4 100644
+--- a/f7c4ad140b6b66f35c7ffe37fce803ed6e70f894
++++ b/src/sound/sound.h
+@@ -14,6 +14,8 @@
+ 
+ #include "sound/support.h"
+ 
++extern bool sound_seats_split;    /* (midi.c) */
++
+ /* the board's I/O ports the program uses */
+ #define FM_ADDRESS 0x80u
+ #define FM_DATA 0x81u

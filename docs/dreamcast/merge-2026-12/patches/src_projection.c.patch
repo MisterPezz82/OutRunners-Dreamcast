@@ -1,0 +1,26 @@
+diff --git a/11841b4aef12630a8a14cf789f35c03d2fae71fd b/src/projection.c
+index 11841b4..c90bd2d 100644
+--- a/11841b4aef12630a8a14cf789f35c03d2fae71fd
++++ b/src/projection.c
+@@ -296,8 +296,20 @@ static uint32_t function_address(uint32_t number)
+ /* and back: the address of a function as its number, anything else as it is */
+ static uint32_t address_function(uint32_t address)
+ {
++	/* (the Dreamcast port: below the first function's address nothing is one, and the projection takes most
++	   records' handlers back 6 times a frame, each a binary search of the table: the last answers are kept,
++	   by the address, in a small table; the result is the same) */
++	static uint32_t cache_address[64], cache_number[64];
++	if (address < game_code[0].address)
++		return address;
++	const uint32_t slot = (address ^ address >> 6) & 63u;
++	if (cache_address[slot] == address)
++		return cache_number[slot];
+ 	const uint32_t number = function_number(address);
+-	return number != NO_FUNCTION ? number : address;
++	const uint32_t result = number != NO_FUNCTION ? number : address;
++	cache_address[slot] = address;
++	cache_number[slot] = result;
++	return result;
+ }
+ 
+ /* the game's variables the C keeps in the host's memory (struct world), the runtime's one world's */
