@@ -1207,6 +1207,8 @@ merged here; this repository adds console/, the ports and their documents.
   the arcade's route_21 (BAD BOY by the right) is MAME's picture and sound. The console's headless takes
   --autopilot-from FRAME (the script's wheel on the car select before it); tests/console/arcade_bad_boy*.txt run
   ARCADE with BAD BOY past its ending. Not tried: a Raspberry Pi 4.
+- 2.0.3: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.3.md: issue 83's
+  BAD BOY; the assets are 2.0.0's.
 
 ## To do
 
