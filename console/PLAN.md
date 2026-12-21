@@ -1214,6 +1214,8 @@ merged here; this repository adds console/, the ports and their documents.
   read from and written to outrunners.ini (crt_soft_scanlines, crt_soft_mask, crt_soft_vignette, 0 to 100); CRT as it
   was. Checked on Windows, the window's attract captured: CRT SOFT lighter than CRT, and at 0, 100, 0 SMOOTH's clean
   picture. Not tried: the devices.
+- 2.0.4: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.4.md: issue 82's
+  CRT SOFT; the assets are 2.0.0's.
 
 ## To do
 
