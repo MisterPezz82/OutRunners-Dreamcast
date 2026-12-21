@@ -1,9 +1,9 @@
 /**
  *    Name:        console.h
  *    Description: what the console build tells the port
- *    Version:     0.1.7
+ *    Version:     0.1.8
  *    Created:     29-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  */
 #ifndef ORUNNERS_CONSOLE_H
@@ -182,6 +182,7 @@ enum
 	PIXELS_SMOOTH,      /* sharp bilinear: square pixels with soft edges */
 	PIXELS_BILINEAR,    /* plain bilinear, softer */
 	PIXELS_CRT,         /* scanlines, a phosphor mask and a little vignette over smooth pixels */
+	PIXELS_CRT_SOFT,    /* the same, lighter (issue 82) */
 	PIXELS_KINDS
 };
 

@@ -1209,6 +1209,11 @@ merged here; this repository adds console/, the ports and their documents.
   ARCADE with BAD BOY past its ending. Not tried: a Raspberry Pi 4.
 - 2.0.3: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.3.md: issue 83's
   BAD BOY; the assets are 2.0.0's.
+- **CRT SOFT** (issue 82: CRT's look too heavy for some, its values wanted in the .ini): OPTIONS > VIDEO's fifth,
+  CRT's overlay (make_crt_overlay) with crt_looks[1], lighter (scanlines 25, mask 92, vignette 10 of 100), those three
+  read from and written to outrunners.ini (crt_soft_scanlines, crt_soft_mask, crt_soft_vignette, 0 to 100); CRT as it
+  was. Checked on Windows, the window's attract captured: CRT SOFT lighter than CRT, and at 0, 100, 0 SMOOTH's clean
+  picture. Not tried: the devices.
 
 ## To do
 

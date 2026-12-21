@@ -2,9 +2,9 @@
  *    Name:        main.c
  *    Description: the game in a window: SDL2 shows its screens, plays its sound, reads the controls and
  *                 keeps the pace, around the same game and board the headless runs check
- *    Version:     0.1.9
+ *    Version:     0.1.10
  *    Created:     21-10-2026
- *    Modified:    20-12-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -564,23 +564,29 @@ static const SDL_FRect *float_rect(const SDL_Rect *rect, SDL_FRect *out)
    then that softened the rest of the way, so only the pixels' edges blend), plain bilinear, or CRT (a
    multiplying overlay on smooth pixels, the size the picture is shown at), as SegaSonic's ---- */
 
-#define CRT_SCANLINE_DARK  0.45    /* how much the scanlines' edges darken (their middles keep it all) */
-#define CRT_MASK           0.80    /* the other two channels in a phosphor column */
-#define CRT_VIGNETTE       0.18    /* how much the corners darken */
+/* CRT's and CRT SOFT's look (issue 82: CRT heavy for some, the lighter one beside it, its three in outrunners.ini:
+   crt_soft_scanlines, crt_soft_mask and crt_soft_vignette, each 0 to 100) */
+static struct crt_look
+{
+	double scanline_dark;    /* how much the scanlines' edges darken (their middles keep it all) */
+	double mask;             /* the other two channels in a phosphor column */
+	double vignette;         /* how much the corners darken */
+} crt_looks[2] = { { 0.45, 0.80, 0.18 }, { 0.25, 0.92, 0.10 } };
 
 static SDL_Texture *scaled;
 static int scaled_times;
 static SDL_Texture *crt_overlay;
-static int crt_width, crt_height, crt_rows;
+static int crt_width, crt_height, crt_rows, crt_soft;
 
 /* For each pixel of the shown picture: its game row's scanline (bright in the middle, dark at the edges),
    the column's phosphor (red, green, blue in turn), and the vignette toward the edges */
-static void make_crt_overlay(int width, int height, int rows)
+static void make_crt_overlay(int width, int height, int rows, int soft)
 {
+	const struct crt_look *const look = &crt_looks[soft];
 	uint32_t *pixels;
 	int pitch = 0;
 
-	if (crt_overlay && crt_width == width && crt_height == height && crt_rows == rows)
+	if (crt_overlay && crt_width == width && crt_height == height && crt_rows == rows && crt_soft == soft)
 		return;
 	if (crt_overlay)
 		SDL_DestroyTexture(crt_overlay);
@@ -588,22 +594,23 @@ static void make_crt_overlay(int width, int height, int rows)
 	crt_width = width;
 	crt_height = height;
 	crt_rows = rows;
+	crt_soft = soft;
 	if (!crt_overlay || !SDL_LockTexture(crt_overlay, NULL, (void **)&pixels, &pitch))
 		return;
 	for (int y = 0; y < height; y++)
 	{
 		const double row = (y + 0.5) * rows / height;
-		const double scan = 1.0 - CRT_SCANLINE_DARK * (1.0 - sin(3.14159265358979 * (row - floor(row))));
+		const double scan = 1.0 - look->scanline_dark * (1.0 - sin(3.14159265358979 * (row - floor(row))));
 		const double dy = (2.0 * y / height - 1.0);
 
 		for (int x = 0; x < width; x++)
 		{
 			const double dx = (2.0 * x / width - 1.0);
-			const double light = scan * (1.0 - CRT_VIGNETTE * (dx * dx * dy * dy));
+			const double light = scan * (1.0 - look->vignette * (dx * dx * dy * dy));
 			const int phosphor = x % 3;
-			const int red = (int)(255.0 * light * (phosphor == 0 ? 1.0 : CRT_MASK));
-			const int green = (int)(255.0 * light * (phosphor == 1 ? 1.0 : CRT_MASK));
-			const int blue = (int)(255.0 * light * (phosphor == 2 ? 1.0 : CRT_MASK));
+			const int red = (int)(255.0 * light * (phosphor == 0 ? 1.0 : look->mask));
+			const int green = (int)(255.0 * light * (phosphor == 1 ? 1.0 : look->mask));
+			const int blue = (int)(255.0 * light * (phosphor == 2 ? 1.0 : look->mask));
 
 			pixels[y * (pitch / 4) + x] = 0xFF000000u | (uint32_t)red << 16 | (uint32_t)green << 8 | (uint32_t)blue;
 		}
@@ -874,22 +881,22 @@ static void present(SDL_Rect source)
 	SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);    /* (the bars black: draw_fps leaves its letters' yellow, issue 69) */
 	SDL_RenderClear(renderer);
 #ifndef ORUNNERS_SDL2_LAYER
-	if ((kind == 1 || kind == 3) && gl_present_open(renderer))
+	if ((kind == 1 || kind >= 3) && gl_present_open(renderer))
 	{
 		/* SMOOTH and CRT through the GPU's shader, each pixel at once (gl_present.c) */
 		shader_drawn = true;
 		for (int picture = 0; picture < pictures; picture++)
 		{
-			if (kind == 3)
-				make_crt_overlay(shown[picture].w, shown[picture].h, from[picture].h);    /* (once for a size) */
+			if (kind >= 3)
+				make_crt_overlay(shown[picture].w, shown[picture].h, from[picture].h, kind == 4);    /* (once for a size) */
 			shader_drawn = gl_present_draw(renderer, texture, &from[picture], &shown[picture], picture == 1,
-				kind == 3 ? GL_PRESENT_CRT : GL_PRESENT_SMOOTH, crt_overlay) && shader_drawn;
+				kind >= 3 ? GL_PRESENT_CRT : GL_PRESENT_SMOOTH, crt_overlay) && shader_drawn;
 		}
 	}
 #endif
 	if (shader_drawn)
 		;
-	else if (kind == 1 || kind == 3)
+	else if (kind == 1 || kind >= 3)
 	{
 		const int times = SDL_max(1, (int)scale);
 		SDL_Rect whole = { 0, 0, source.w * times, source.h * times };
@@ -922,10 +929,10 @@ static void present(SDL_Rect source)
 					picture == 1 ? 180.0 : 0.0, NULL, SDL_FLIP_NONE);
 			}
 		}
-		if (kind == 3)
+		if (kind >= 3)
 			for (int picture = 0; picture < pictures; picture++)
 			{
-				make_crt_overlay(shown[picture].w, shown[picture].h, from[picture].h);
+				make_crt_overlay(shown[picture].w, shown[picture].h, from[picture].h, kind == 4);
 				if (crt_overlay)
 					SDL_RenderTextureRotated(renderer, crt_overlay, NULL, float_rect(&shown[picture], &b),
 						picture == 1 ? 180.0 : 0.0, NULL, SDL_FLIP_NONE);
@@ -1522,7 +1529,7 @@ static void toggle_smooth(void)
 static char settings_path[1024];
 static int window_width, window_height;    /* the picture the window was last sized for */
 
-static const char *const pixel_names[PIXELS_KINDS] = { "sharp", "smooth", "bilinear", "crt" };
+static const char *const pixel_names[PIXELS_KINDS] = { "sharp", "smooth", "bilinear", "crt", "crt_soft" };
 
 static bool settings_unsaved;    /* OPTIONS changed them since the file was written */
 
@@ -1537,11 +1544,14 @@ static void save_window_settings(void)
 	output = fopen(settings_path, "w");
 	if (!output)
 		return;
-	fprintf(output, "window_scale=%d\nfull_screen=%d\npixels=%s\nwide=%d\nvsync=%d\ntwo_players=%s\nvolume=%d\n"
+	fprintf(output, "window_scale=%d\nfull_screen=%d\npixels=%s\ncrt_soft_scanlines=%d\ncrt_soft_mask=%d\n"
+		"crt_soft_vignette=%d\nwide=%d\nvsync=%d\ntwo_players=%s\nvolume=%d\n"
 		"music_volume=%d\neffects_volume=%d\nvoice_volume=%d\n"
 		"name=%s\nfps=%d\ndead_zone=%d\nsensitivity=%d\nwheel_rotation=%d\nsteering_speed=%d\ncentring=%d\n"
 		"vibration=%d\ntyre_slip=%d\nphone_vibration=%d\nboth_radios=%d\nall_songs=%d\nroom_code=%d\n",
-		settings->window_scale, settings->full_screen, pixel_names[settings->pixels], settings->wide, settings->vsync,
+		settings->window_scale, settings->full_screen, pixel_names[settings->pixels],
+		(int)lround(crt_looks[1].scanline_dark * 100), (int)lround(crt_looks[1].mask * 100),
+		(int)lround(crt_looks[1].vignette * 100), settings->wide, settings->vsync,
 		settings->vertical ? "vertical" : "horizontal", settings->volume, settings->music_volume,
 		settings->effects_volume, settings->voice_volume, settings->name, settings->fps,
 		settings->dead_zone, settings->sensitivity, settings->wheel_rotation, settings->steering_speed,
@@ -1624,6 +1634,12 @@ static void load_window_settings(void)
 				if (console_wheel_rotations[rotation] == number)
 					settings->wheel_rotation = number;
 		}
+		else if (sscanf(line, "crt_soft_scanlines=%d", &number) == 1)
+			crt_looks[1].scanline_dark = SDL_clamp(number, 0, 100) / 100.0;
+		else if (sscanf(line, "crt_soft_mask=%d", &number) == 1)
+			crt_looks[1].mask = SDL_clamp(number, 0, 100) / 100.0;
+		else if (sscanf(line, "crt_soft_vignette=%d", &number) == 1)
+			crt_looks[1].vignette = SDL_clamp(number, 0, 100) / 100.0;
 		else if (sscanf(line, "pixels=%31s", text) == 1)
 		{
 			for (int kind = 0; kind < PIXELS_KINDS; kind++)
