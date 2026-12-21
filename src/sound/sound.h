@@ -15,6 +15,8 @@
 #include "sound/support.h"
 #include "sound/layer.h"
 
+extern bool sound_note_is_music;    /* (midi.c: the note sampled_note_on is given is music, for a port's 2 PLAYERS) */
+
 /* the program's data */
 extern const void *note_codes_data;
 #define note_codes ((const uint8_t *)note_codes_data)

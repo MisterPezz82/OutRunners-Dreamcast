@@ -11,6 +11,11 @@
  */
 #include "sound.h"
 
+/* Not the board's: a port playing both seats' sound through one pair of speakers (the Dreamcast's 2
+   PLAYERS) reads it at each sampled_note_on: true where the note is music (the part's flags bit 0 clear:
+   the effects' parts have it), so it can put screen 1's song in the middle and leave screen 2's silent */
+bool sound_note_is_music;
+
 /* Takes one message off the screen's MIDI queue each main loop pass, while the screen's midi_count is
    not 0: its first byte (read_midi_byte) is a new midi_status, or a data byte under the last one; every
    part of the screen (the 13 from midi_parts[13 x screen]) that plays (flags bit 7) on the message's
@@ -660,6 +665,7 @@ void take_voice(uint8_t screen, uint8_t velocity_then_timeout, struct midi_part 
 	}
 	event_pitch = ((uint32_t)pitch_octave << 8) | (uint8_t)pitch;
 	event_sample = sound->sample_or_patch;
+	sound_note_is_music = (part->flags & 1u) == 0u;
 	sampled_note_on(layer_voice, screen, event_pitch, event_sample, sound->note_level, part->effective_volume);
 }
 

@@ -12,6 +12,7 @@
  *    Behavior follows MAME's V60 core (src/devices/cpu/v60/v60.cpp, op12.hxx, op7a.hxx;
  *    Farfetch'd, R. Belmont) and the frame timing of tools/core/system32/reference/s32ref.cpp.
  */
+#include <stdbool.h>
 #include "game/support.h"
 #include "host/tasks.h"
 #include "s32/byte_order.h"
@@ -257,10 +258,15 @@ uint64_t program_state_hash(void)
 	return frame_hash;
 }
 
+/* (the Dreamcast port: false, as it neither checks nor dumps the state: the hash of the whole state each
+   frame is time its frame does not have) */
+bool game_hash_at_frame_end = true;
+
 void frame_end(void)
 {
 	frames++;
-	frame_hash = native_state_hash();
+	if (game_hash_at_frame_end)
+		frame_hash = native_state_hash();
 	if (program_frame_done)
 		program_frame_done();
 }
