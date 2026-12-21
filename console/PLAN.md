@@ -1199,6 +1199,14 @@ merged here; this repository adds console/, the ports and their documents.
   Raspberry Pi 4.
 - 2.0.2: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.2.md: issue 81's
   Switch and CRT; the assets are 2.0.0's.
+- **BAD BOY's ending** (issue 83, after 2.0.2: a crash to the desktop shortly after the finish line with BAD BOY): the
+  goal's actors start in depth layer 200 (goal_actor_scripts), past the 200 layers; one of BAD BOY's winning ending
+  (animation 36F) is drawn there on the screen, and on the board that layer's list is the bytes of route_map_signals.
+  2.0's host parts stopped the game (exit 3, no host part for the state's byte D800) on any route. Fixed in the
+  decompilation (outrunners-decomp cde9ca5: screen depth_layers is 201 records over route_map_signals) and merged;
+  the arcade's route_21 (BAD BOY by the right) is MAME's picture and sound. The console's headless takes
+  --autopilot-from FRAME (the script's wheel on the car select before it); tests/console/arcade_bad_boy*.txt run
+  ARCADE with BAD BOY past its ending. Not tried: a Raspberry Pi 4.
 
 ## To do
 

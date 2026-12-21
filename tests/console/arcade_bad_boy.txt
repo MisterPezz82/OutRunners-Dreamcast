@@ -1,0 +1,4 @@
+# ARCADE (with arcade_bad_boy_controls.txt, --autopilot-from 1700): BAD BOY to the goal and its winning ending, where
+# a goal actor draws in depth layer 200, past the 200 layers (issue 83: the game stopped there)
+600 start
+660 accept

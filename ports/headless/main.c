@@ -3,9 +3,9 @@
  *    Description: runs the game with no screen or sound, with the controls a script drives, and writes a
  *                 hash of the board state (and of the frames the video draws) after every frame, in the
  *                 format tools/core/system32/reference/s32ref uses
- *    Version:     0.1.2
+ *    Version:     0.1.3
  *    Created:     11-10-2026
- *    Modified:    02-12-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -75,7 +75,7 @@
 	" [--video-hashes FILE] [--middle-hashes FILE] [--video-dump N ... --video-dir DIR] [--sound-hashes FILE]" \
 	" [--sprite-census FILE] [--tile-census FILE] [--memory-census FILE] [--assets FOLDER|PACK.assets]" \
 	" [--write-pack PACK.assets] [--workers N] [--screens 1|2] [--sound-wav FILE]" \
-	" (orunners_console_headless: [--actions FILE] [--wide | --wide-20-9 | --wide-21-9 | --wide-16-10] [--board-edges] [--autopilot]" \
+	" (orunners_console_headless: [--actions FILE] [--wide | --wide-20-9 | --wide-21-9 | --wide-16-10] [--board-edges] [--autopilot] [--autopilot-from FRAME]" \
 	" [--ghost-folder DIR] [--pause-dump N] [--side-map] [--real-time] [--name NAME] [--network-log FRAMES]" \
 	" [--restart N] [--quit N] [--sound-mix MUSIC,EFFECTS,VOICE] [--all-songs])\n"
 #define MAX_VIDEO_DUMPS 64
@@ -444,6 +444,7 @@ static struct
 } actions[MAX_ACTIONS];
 static size_t action_count;
 static bool autopilot;    /* --autopilot: player 1's wheel keeps the car on the road (console_test_autopilot) */
+static uint64_t autopilot_from;    /* --autopilot-from: from that frame on, the script's wheel before it (the car select's) */
 static bool board_edges;  /* --board-edges: WIDE's frames with the game's edges the board's (screen_more_left and
                              screen_more_right 0), for --middle-hashes against the edges WIDE moves */
 extern int screen_more_left, screen_more_right;
@@ -511,7 +512,7 @@ static void on_controls_update(void)
 	console_set_sides();
 	if (board_edges)
 		screen_more_left = screen_more_right = 0;
-	if (autopilot)
+	if (autopilot && s32_board.frame >= autopilot_from)
 		s32_board.input.analog[0] = (uint8_t)console_test_autopilot();    /* (player 1's wheel) */
 	if (restart_frame != 0u && s32_board.frame == restart_frame)
 		console_restart_game();
@@ -626,6 +627,11 @@ int main(int argc, char **argv)
 			console_window_settings.wide = WIDE_16_10;
 		else if (strcmp(argv[index], "--autopilot") == 0)
 			autopilot = true;
+		else if (strcmp(argv[index], "--autopilot-from") == 0 && index + 1 < argc)
+		{
+			autopilot = true;
+			autopilot_from = strtoull(argv[++index], NULL, 10);
+		}
 		else if (strcmp(argv[index], "--board-edges") == 0)
 			board_edges = true;
 		else if (strcmp(argv[index], "--both-radios") == 0)
