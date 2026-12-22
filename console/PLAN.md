@@ -1216,6 +1216,24 @@ merged here; this repository adds console/, the ports and their documents.
   picture. Not tried: the devices.
 - 2.0.4: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.4.md: issue 82's
   CRT SOFT; the assets are 2.0.0's.
+- **VIDEO on the devices** (issues 85 and 87, the Switch; 75 and 77 asked for it too): OPTIONS > VIDEO with PIXELS
+  alone on the Switch, Android, iOS, the Anbernic and the R36S (WINDOW, FULL SCREEN, WIDE, VSYNC and 2 PLAYERS stay a
+  computer's: their screen is fixed, WIDE by its shape), saved in outrunners.ini; SMOOTH at first, as they were. The
+  filters were drawn on every device already; no version had the page there. Checked on Windows, a build with the
+  devices' defines in a window: the page, its five filters, CRT SOFT back after closing. Not tried: the devices.
+- **CRT's pace on a Raspberry Pi 4** (issue 86: 55 to 58 frames a second on OPTIONS > VIDEO with CRT or CRT SOFT):
+  where the screen paces the game (2.0's screen_paced) a frame late for its refresh stayed two, and up to 7 of 120
+  were let be, so the whole game ran at 57; 1.4.5 did not show such a frame and kept 60. The time late frames take is
+  owed to the game now (refreshes_owed): the next frame is left out for it, never two in a row, and a frame left out
+  is not drawn by the filter either. Checked on Windows with a 60 Hz screen made up, one frame of 24 late: 57.4
+  frames a second before, 60 after; none late, 60 and none left out in both. Not tried: a Raspberry Pi 4; why the
+  menu's page costs its GPU more than a race is not measured (the darkened page parts the sprites' drawing in three).
+- **CONTROLS on Android and iOS** (Sebas, 21-12-2026, before players ask): OPTIONS > CONTROLS for a game controller's
+  buttons (ORUNNERS_CONTROLS_PAGE), its pictures (input_prompts.bmp) in the APK and the app, PlayStation's symbols for
+  its controllers; the touch controls stay fixed. A phone may have neither key nor button: a touch, or Android's back,
+  leaves the control it waits for as it was. Checked on Windows, a build with the phone's defines and a virtual
+  DualShock 4: the page, R3 made the gas and written in controls.ini, a touch and the back leaving BRAKE as it was; the
+  APK has the pictures. Not tried: a phone; iOS's app (Xcode's build is the CI's).
 
 ## To do
 

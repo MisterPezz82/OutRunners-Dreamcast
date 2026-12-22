@@ -4,8 +4,8 @@ The console version of the game (`OutRunners`) on Anbernic's H700 handhelds with
 port in `Roms/PORTS` (Ubuntu 22.04, aarch64, glibc 2.35, Anbernic's SDL 2.0.12), as SegaSonic's port is. It
 is the same game as on a computer, with what a handheld asks for:
 
-- **The game's own 4:3 picture**, as large as the 640 x 480 screen takes it, smooth pixels. OPTIONS has no
-  VIDEO page, and the title's menu no 2 PLAYERS.
+- **The game's own 4:3 picture**, as large as the 640 x 480 screen takes it. OPTIONS > VIDEO has
+  its PIXELS alone (SMOOTH, as it starts, SHARP, BILINEAR, CRT or CRT SOFT), and the title's menu no 2 PLAYERS.
 - **The handheld's buttons** (Sebas): the d-pad or the left stick steers, L1 (or R2) is the gas, L2 the brake,
   Y and B shift up and down, SELECT is the radio (the d-pad's up and down its songs), START starts and pauses
   (`ORUNNERS_ANBERNIC_BUTTONS`); in the menus A accepts and B goes back. OPTIONS' CONTROLS gives each action

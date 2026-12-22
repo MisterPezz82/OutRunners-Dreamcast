@@ -2,7 +2,7 @@
  *    Name:        menu.c
  *    Description: the console's menus on the left seat's screen: PRESS START in the attract mode, the title's
  *                 menu, DELUXE, NETWORK with its rooms, and OPTIONS with its pages
- *    Version:     0.1.8
+ *    Version:     0.1.9
  *    Created:     29-10-2026
  *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
@@ -84,9 +84,11 @@ static const char name_letters[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-";
 static const char *const time_stages[TIME_STAGES] = { "PRE-STAGE", "STAGE 1", "STAGE 2", "STAGE 3", "STAGE 4",
 	"FINAL STAGE" };
 static const char *const pixel_kinds[PIXELS_KINDS] = { "SHARP", "SMOOTH", "BILINEAR", "CRT", "CRT SOFT" };
+#ifndef ORUNNERS_HANDHELD    /* (a device has no WIDE to pick) */
 static const char *const wide_kinds[WIDE_KINDS] = { "OFF", "16:9", "20:9", "16:10", "AUTO", "21:9" };
 /* WIDE's values as VIDEO goes through them: AUTO, then the narrowest first */
 static const int wide_order[WIDE_KINDS] = { WIDE_AUTO, WIDE_OFF, WIDE_16_10, WIDE_16_9, WIDE_20_9, WIDE_21_9 };
+#endif
 static const char *const control_names[CONTROLS] = { "STEER LEFT", "STEER RIGHT", "GAS", "BRAKE", "SHIFT UP",
 	"SHIFT DOWN", "MUSIC", "SONG <<", "SONG >>", "START" };
 /* the test mode's GAME DIFFICULTY, from EASY to HARD on its bar of 8 (the fourth, the game's own) */
@@ -102,9 +104,9 @@ enum { OPTIONS_CONTROLS, OPTIONS_DIFFICULTY, OPTIONS_TIME, OPTIONS_VIDEO, OPTION
 enum { NETWORK_HOST, NETWORK_JOIN, NETWORK_CODE, NETWORK_NAME, NETWORK_PLAYERS, NETWORK_BACK };
 
 /* The lines a build shows of the title's menu and of OPTIONS: a computer's, all of them. A game device's
-   (ORUNNERS_HANDHELD) has no VIDEO, its picture fixed (ports/sdl/main.c); nor CONTROLS where its controls are
-   fixed (a phone's touch controls), but where they may need putting right (ORUNNERS_CONTROLS_PAGE: a handheld's
-   own buttons, the Switch's controllers: issue 72); nor 2 PLAYERS but where a second player has a controller of
+   (ORUNNERS_HANDHELD) has VIDEO's PIXELS alone, its picture's size fixed (ports/sdl/main.c; issue 87); no
+   CONTROLS but where its buttons may need putting right (ORUNNERS_CONTROLS_PAGE: a handheld's own, the Switch's
+   controllers, issue 72, a phone's or a tablet's; the touch controls are fixed); nor 2 PLAYERS but where a second player has a controller of
    their own (ORUNNERS_TWO_PLAYERS: the Switch's, side by side) or the port offers it (console_offer_two_players:
    a tablet's screen, the two facing each other); nor EXIT where the system leaves games (ORUNNERS_SYSTEM_EXIT:
    the Switch's HOME) */
@@ -134,11 +136,7 @@ static const int options_lines[] = {
 #if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_CONTROLS_PAGE)
 	OPTIONS_CONTROLS,
 #endif
-	OPTIONS_DIFFICULTY, OPTIONS_TIME,
-#ifndef ORUNNERS_HANDHELD
-	OPTIONS_VIDEO,
-#endif
-	OPTIONS_SOUND, OPTIONS_SOUND_TEST, OPTIONS_STEERING, OPTIONS_FPS,
+	OPTIONS_DIFFICULTY, OPTIONS_TIME, OPTIONS_VIDEO, OPTIONS_SOUND, OPTIONS_SOUND_TEST, OPTIONS_STEERING, OPTIONS_FPS,
 #if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_TWO_PLAYERS)
 	OPTIONS_MUSIC,    /* (where the build has 2 PLAYERS: the right seat's radio) */
 #endif
@@ -162,8 +160,13 @@ static void set_network_lines(void)
 	if (!two_players_offered)
 		console_network_set_players(1);
 }
+/* VIDEO's lines: a game device's, PIXELS (the window is its screen, WIDE by its shape) */
+#ifdef ORUNNERS_HANDHELD
+enum { VIDEO_PIXELS, VIDEO_BACK, VIDEO_ITEMS };
+#else
 enum { VIDEO_WINDOW, VIDEO_FULL_SCREEN, VIDEO_PIXELS, VIDEO_WIDE, VIDEO_VSYNC, VIDEO_TWO_PLAYERS, VIDEO_BACK,
 	VIDEO_ITEMS };
+#endif
 /* SOUND's lines (issue 57: a player's, to hear the radio over the DJ): VOLUME, the whole sound, then MUSIC (the
    songs: the FM chips and the drums' and instruments' samples), EFFECTS (the engines, the tyres, the crashes, the
    scenery) and VOICE (the DJ and the other voices), each 0 to 10, 5 the game's own (ports/sdl's sound mix); and
@@ -209,7 +212,13 @@ static struct
 	int code_room;          /* and JOIN's line of the room */
 } menu = { .controls_waiting = -1 };
 
-console_window console_window_settings = { .window_scale = 2, .pixels = PIXELS_SHARP, .volume = 5, .music_volume = 5,
+#ifdef ORUNNERS_HANDHELD
+#define PIXELS_AT_FIRST PIXELS_SMOOTH    /* (a device's screen is no whole number of times the picture) */
+#else
+#define PIXELS_AT_FIRST PIXELS_SHARP
+#endif
+
+console_window console_window_settings = { .window_scale = 2, .pixels = PIXELS_AT_FIRST, .volume = 5, .music_volume = 5,
 	.effects_volume = 5, .voice_volume = 5, .name = "PLAYER",
 	.dead_zone = DEAD_ZONE_NORMAL, .sensitivity = STEERING_NORMAL, .wheel_rotation = WHEEL_ROTATION_GAME,
 	.steering_speed = STEERING_NORMAL, .centring = CENTRING_NORMAL, .vibration = VIBRATION_NORMAL,
@@ -579,6 +588,7 @@ static void video_frame(uint32_t pressed)
 	if (by || accept)
 		switch (menu.choice)
 		{
+#ifndef ORUNNERS_HANDHELD
 			case VIDEO_WINDOW:
 				window->window_scale = step(window->window_scale, by ? by : 1, 1, 6);
 				window->changed = true;
@@ -587,10 +597,12 @@ static void video_frame(uint32_t pressed)
 				window->full_screen = !window->full_screen;
 				window->changed = true;
 				break;
+#endif
 			case VIDEO_PIXELS:
 				window->pixels = step(window->pixels, by ? by : 1, 0, PIXELS_KINDS - 1);
 				window->changed = true;
 				break;
+#ifndef ORUNNERS_HANDHELD
 			case VIDEO_WIDE:
 			{
 				int at = 0;
@@ -609,6 +621,7 @@ static void video_frame(uint32_t pressed)
 				window->vertical = !window->vertical;
 				window->changed = true;
 				break;
+#endif
 			case VIDEO_BACK:
 				if (accept)
 				{
@@ -618,15 +631,19 @@ static void video_frame(uint32_t pressed)
 				break;
 		}
 	page_heading("VIDEO");
+#ifndef ORUNNERS_HANDHELD
 	snprintf(value, sizeof(value), "< %dX >", window->window_scale);
 	line(VIDEO_WINDOW, "WINDOW", value);
 	line(VIDEO_FULL_SCREEN, "FULL SCREEN", window->full_screen ? "< ON >" : "< OFF >");
+#endif
 	snprintf(value, sizeof(value), "< %s >", pixel_kinds[window->pixels]);
 	line(VIDEO_PIXELS, "PIXELS", value);
+#ifndef ORUNNERS_HANDHELD
 	snprintf(value, sizeof(value), "< %s >", wide_kinds[window->wide]);
 	line(VIDEO_WIDE, "WIDE", value);
 	line(VIDEO_VSYNC, "VSYNC", window->vsync ? "< ON >" : "< OFF >");
 	line(VIDEO_TWO_PLAYERS, "2 PLAYERS", window->vertical ? "< VERTICAL >" : "< HORIZONTAL >");
+#endif
 	line(VIDEO_BACK, "BACK", NULL);
 	darken_page();
 }
@@ -836,6 +853,11 @@ void console_wheel_setup_cancel(void)
 #define CONTROLS_CELL_STEP    30     /* a name, its pictures under it, a gap */
 #define CONTROLS_PICTURES_Y   10     /* under the name */
 #define CONTROLS_BOTTOM_Y     210    /* DEFAULTS and BACK */
+#ifdef ORUNNERS_TOUCH
+#define CONTROLS_WAITING_TEXT  "PRESS A BUTTON - TOUCH TO CANCEL"    /* (a phone may have neither key nor button) */
+#else
+#define CONTROLS_WAITING_TEXT  "PRESS A KEY OR BUTTON"
+#endif
 
 static const int controls_column_x[2] = { 28, 172 };
 
@@ -898,7 +920,7 @@ static void controls_frame(uint32_t pressed)
 		/* the port takes the next key or button (console_controls_bound) */
 		control_place(menu.controls_waiting, &x, &y);
 		console_text(x, y, 1, CHOSEN_COLOUR, control_names[menu.controls_waiting]);
-		centred(CONTROLS_BOTTOM_Y, 1, TITLE_COLOUR, "PRESS A KEY OR BUTTON");
+		centred(CONTROLS_BOTTOM_Y, 1, TITLE_COLOUR, CONTROLS_WAITING_TEXT);
 		darken_page();
 		return;
 	}

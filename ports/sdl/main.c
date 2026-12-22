@@ -2,7 +2,7 @@
  *    Name:        main.c
  *    Description: the game in a window: SDL2 shows its screens, plays its sound, reads the controls and
  *                 keeps the pace, around the same game and board the headless runs check
- *    Version:     0.1.10
+ *    Version:     0.1.11
  *    Created:     21-10-2026
  *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
@@ -214,6 +214,9 @@ static uint64_t next_frame;           /* performance counter value the next fram
 static bool vsync_on;                 /* the renderer shows each frame at the screen's refresh (apply_vsync) */
 static int screen_paced;              /* VSYNC on a screen at 60 Hz or a multiple of it: the refreshes a frame stays,
                                          whose pace the game takes; 0: the clock paces the frames (wait_for_frame) */
+static int64_t refreshes_owed;      /* screen_paced: the time the frames late for their refresh took from the game,
+                                       in the performance counter's ticks (wait_for_frame) */
+static bool refresh_not_waited;     /* screen_paced: this frame left out, the next one's work at once */
 static char eeprom_path[1024];
 static char backup_ram_path[1024];
 static uint8_t backup_ram_saved[BACKUP_RAM_SIZE];    /* as the board's memory had it when it was saved or loaded */
@@ -454,7 +457,7 @@ static void picture_size(int *width, int *height)
 
 #if defined(ORUNNERS_CONSOLE) && ((defined(ORUNNERS_SCREEN_WIDE) && (defined(__ANDROID__) || defined(SDL_PLATFORM_IOS))) \
 	|| defined(ORUNNERS_TOUCH_TEST))
-/* WIDE as the screen's shape asks, the window the whole screen: Android's (OPTIONS has no VIDEO there), and the
+/* WIDE as the screen's shape asks, the window the whole screen: Android's (its VIDEO has no WIDE), and the
    touch controls' check on a computer, whose window is the phone's screen. The screen can change its shape
    mid-game, a Fold opened or closed (Sebas): WIDE is chosen again then, the picture's new width from the next
    frame (on_controls_update sees it) */
@@ -789,6 +792,8 @@ static void apply_vsync(void)
 	}
 	vsync_on = SDL_SetRenderVSync(renderer, wanted) && wanted != 0;
 	screen_paced = vsync_on ? paced : 0;
+	refreshes_owed = 0;
+	refresh_not_waited = false;
 	if (audio && !screen_paced)
 		SDL_SetAudioStreamFrequencyRatio(audio, 1.0f);
 	if (vsync_on)
@@ -804,12 +809,25 @@ static uint64_t first_frame_done;   /* the performance counter at the end of the
 
 /* A frame a whole frame's time behind the game's pace (a screen a little slower than 60 a second, 59.94 Hz,
    or the machine busy) is not shown, so that it does not wait for the screen's refresh: the game, and its
-   sound, keep their 60 a second, a frame left out now and then */
+   sound, keep their 60 a second, a frame left out now and then. Where the screen paces the game, a frame that
+   missed its refresh stayed two: the next one is left out for it, never two in a row (issue 86: a Raspberry Pi 4
+   with CRT, a few late each second, ran the whole game at 55 to 58) */
 static bool frame_behind(void)
 {
-	const bool behind = vsync_on && !screen_paced
-		&& SDL_GetPerformanceCounter() > next_frame + SDL_GetPerformanceFrequency() / S32_FRAME_RATE;
+	static bool last;
+	const int64_t frame_time = (int64_t)(SDL_GetPerformanceFrequency() / S32_FRAME_RATE);
+	bool behind = false;
 
+	if (vsync_on && screen_paced)
+	{
+		behind = !last && refreshes_owed >= frame_time * 3 / 4;
+		if (behind)
+			refreshes_owed -= frame_time;
+		refresh_not_waited = behind;
+	}
+	else if (vsync_on)
+		behind = SDL_GetPerformanceCounter() > next_frame + (uint64_t)frame_time;
+	last = behind;
 	frames_left_out += behind ? 1u : 0u;
 	return behind;
 }
@@ -877,6 +895,11 @@ static void present(SDL_Rect source)
 	}
 	console_side_map_wanted(map_room_there);    /* (and between them the route map, from the game's next frame) */
 #endif
+#ifdef ORUNNERS_CONSOLE
+	count_fps();
+#endif
+	if (frame_behind())
+		return;    /* (not shown: nor drawn, CRT's the GPU's longest work) */
 	SDL_SetTextureScaleMode(texture, kind == 2 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 	SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);    /* (the bars black: draw_fps leaves its letters' yellow, issue 69) */
 	SDL_RenderClear(renderer);
@@ -956,11 +979,9 @@ static void present(SDL_Rect source)
 	}
 #endif
 #ifdef ORUNNERS_CONSOLE
-	count_fps();
 	draw_fps(&shown[0]);
 #endif
-	if (!frame_behind())
-		SDL_RenderPresent(renderer);
+	SDL_RenderPresent(renderer);
 }
 
 #ifdef ORUNNERS_CONSOLE
@@ -1115,10 +1136,11 @@ static void draw_prompt(uint32_t *into, const prompt *icon, int x, int y)
 
 /* The player's game controller's buttons as its own: PlayStation's symbols for a DualShock or a DualSense (SDL's
    type of it), else the letters; with no controller, RecompLauncher's RECOMPLAUNCHER_PAD ("playstation" or
-   "xbox", the player's) says which. A device's are its own buttons, the letters */
+   "xbox", the player's) says which. A handheld's and the Switch's are its own buttons, the letters; a phone's, the
+   controller's it has (ORUNNERS_TOUCH) */
 static bool playstation_buttons(int player)
 {
-#ifndef ORUNNERS_HANDHELD
+#if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_TOUCH)
 	const char *pad = SDL_getenv("RECOMPLAUNCHER_PAD");
 
 	if (player >= 0 && player < PLAYERS && controllers[player])
@@ -1660,8 +1682,8 @@ static void load_window_settings(void)
 }
 
 #ifdef ORUNNERS_HANDHELD
-/* A game device's picture, fixed whatever outrunners.ini says (OPTIONS has no VIDEO there, console/menu.c):
-   the whole screen and smooth pixels; WIDE where the screen is wide (ORUNNERS_SCREEN_WIDE: the Switch's 16:9;
+/* A game device's picture, fixed whatever outrunners.ini says, but for its pixels (OPTIONS > VIDEO has PIXELS alone
+   there, console/menu.c: issue 87): the whole screen; WIDE where the screen is wide (ORUNNERS_SCREEN_WIDE: the Switch's 16:9;
    a phone's by its screen's shape, wide_for_screen, as the screen is now: a Fold's opened or closed), else the
    game's 4:3 picture as large as it fits (a handheld's 640 x 480); 2 PLAYERS side by side */
 static void fix_window_settings(void)
@@ -1687,7 +1709,6 @@ static void fix_window_settings(void)
 #else
 	console_window_settings.wide = WIDE_OFF;
 #endif
-	console_window_settings.pixels = PIXELS_SMOOTH;
 	console_window_settings.vertical = false;
 }
 #endif
@@ -1949,8 +1970,8 @@ static void read_events(void)
 #ifdef ORUNNERS_CONSOLE
 				if (console_controls_waiting() >= 0)
 				{
-					/* CONTROLS waits for a key: this one (Escape leaves the control as it was) */
-					if (event.key.key != SDLK_ESCAPE)
+					/* CONTROLS waits for a key: this one (Escape, or Android's back, leaves the control as it was) */
+					if (event.key.key != SDLK_ESCAPE && event.key.scancode != SDL_SCANCODE_AC_BACK)
 						controls_bind_key(console_controls_player(), console_controls_waiting(),
 							event.key.scancode);
 					console_controls_bound();
@@ -1981,6 +2002,16 @@ static void read_events(void)
 				if (event.key.key == SDLK_F3)
 					toggle_smooth();
 				break;
+#if defined(ORUNNERS_CONSOLE) && defined(ORUNNERS_TOUCH)
+			case SDL_EVENT_FINGER_DOWN:
+				/* ... or a finger, which leaves the control as it was: a phone may have neither key nor button */
+				if (console_controls_waiting() >= 0)
+				{
+					console_controls_bound();
+					actions_taken = true;
+				}
+				break;
+#endif
 #ifdef ORUNNERS_CONSOLE
 			case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
 				/* ... or a button of the game controller plugged in for that player */
@@ -2526,21 +2557,35 @@ static void wait_for_frame(void)
 	const uint64_t frequency = SDL_GetPerformanceFrequency();
 	uint64_t now = SDL_GetPerformanceCounter();
 
+	/* the screen paces the frames, and this one was left out for one that missed its refresh (frame_behind): the
+	   next at once, for the refresh this one would have had */
+	if (screen_paced && refresh_not_waited)
+	{
+		refresh_not_waited = false;
+		return;
+	}
 	/* the screen paces the frames (apply_vsync): its refresh held this one at SDL_RenderPresent. Not when the
 	   frame came in less than half its time (the swap chain filling up, a window the system does not show): the
 	   clock waits for it then */
 	if (screen_paced && now - next_frame >= frequency / (S32_FRAME_RATE * 2))
 	{
-		/* a frame that missed its refresh waits for the next one, half the pace: a machine that misses them
-		   (8 of the last 120 frames) gets the clock's pace back, its late frames left out (frame_behind) */
+		/* a frame that missed its refresh waits for the next one, half the pace: the time it took is owed to the
+		   game (frame_behind; not a stop of a quarter of a second, a window moved), and a machine that misses them
+		   (8 of the last 120 frames) gets the clock's pace back, its late frames left out */
 		static uint32_t frames, late;
+		const uint64_t taken = now - next_frame;
 
-		late += now - next_frame > frequency * 3 / (S32_FRAME_RATE * 2) ? 1u : 0u;
+		late += taken > frequency * 3 / (S32_FRAME_RATE * 2) ? 1u : 0u;
+		if (taken > frequency / 4)
+			refreshes_owed = 0;
+		else if (taken > frequency * 5 / (S32_FRAME_RATE * 4))
+			refreshes_owed += (int64_t)(taken - frequency / S32_FRAME_RATE);
 		if (++frames == 120)
 			frames = late = 0;
 		else if (late == 8)
 		{
 			screen_paced = 0;
+			refreshes_owed = 0;
 #ifndef ORUNNERS_HANDHELD
 			if (audio)
 				SDL_SetAudioStreamFrequencyRatio(audio, 1.0f);    /* (sound_follows_screen's back to the clock) */

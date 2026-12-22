@@ -1,15 +1,16 @@
 # Name:        android.cmake
 # Description: the Android build (the NDK's toolchain): the console game as libmain.so beside SDL's, both from
 #              their source, and the APKs around them: the game's, for OutRunners APK, and this computer's own
-# Version:     0.1.1
+# Version:     0.1.2
 # Created:     30-10-2026
-# Modified:    25-11-2026
+# Modified:    21-12-2026
 # Author:      Sebastian Toyos
 #
 # Included by CMakeLists.txt when the toolchain is the NDK's (build/cmake/android.toolchain.cmake, with
 # ANDROID_ABI and ANDROID_PLATFORM), as SegaSonic's port does. The game is the console build with its picture
 # fixed and WIDE (ORUNNERS_HANDHELD, ORUNNERS_SCREEN_WIDE), no EXIT in its menu (ORUNNERS_SYSTEM_EXIT: Android's
-# home leaves it) and the touch screen's controls (ORUNNERS_TOUCH), in libmain.so, which SDL's activity starts
+# home leaves it), the touch screen's controls (ORUNNERS_TOUCH) and OPTIONS > CONTROLS for a game controller's
+# buttons (ORUNNERS_CONTROLS_PAGE), in libmain.so, which SDL's activity starts
 # (its Java, from SDL's source). The APKs are put together without Gradle, by the SDK's own tools: javac and
 # d8 (the Java), aapt2 (the manifest, the icon, the assets), aapt (the libraries and the Java in), zipalign
 # and apksigner. Android makes nothing from the ROM set: an APK carries the assets pack taken out of the
@@ -23,7 +24,7 @@
 #                                           keeps what the game wrote)
 
 target_compile_definitions(orunners_game_console PUBLIC ORUNNERS_HANDHELD ORUNNERS_SYSTEM_EXIT ORUNNERS_SCREEN_WIDE
-	ORUNNERS_TOUCH)
+	ORUNNERS_TOUCH ORUNNERS_CONTROLS_PAGE)
 
 set(ORUNNERS_ANDROID_VERSION ${PROJECT_VERSION})
 math(EXPR ORUNNERS_ANDROID_VERSION_CODE    # (major * 10000 + minor * 100 + patch)
@@ -126,6 +127,7 @@ function(orunners_apk apk stage commands depends)
 		COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/ports/android/res ${stage}/res
 		COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/ports/sdl/font/font.bmp ${stage}/assets
 		COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/console/art/chevimanports.bmp ${stage}/assets
+		COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/ports/sdl/prompts/input_prompts.bmp ${stage}/assets
 		${commands}
 		COMMAND ${ORUNNERS_AAPT2} compile --dir ${stage}/res -o ${stage}/res.zip
 		COMMAND ${ORUNNERS_AAPT2} link -o ${stage}/linked.apk -I ${ORUNNERS_ANDROID_JAR}
@@ -138,6 +140,7 @@ function(orunners_apk apk stage commands depends)
 		COMMAND ${ORUNNERS_ZIPALIGN} -p -f 4 ${stage}/linked.apk ${apk}
 		DEPENDS ${CMAKE_SOURCE_DIR}/ports/android/AndroidManifest.xml ${ORUNNERS_ANDROID_RES}
 			${CMAKE_SOURCE_DIR}/ports/sdl/font/font.bmp ${CMAKE_SOURCE_DIR}/console/art/chevimanports.bmp
+			${CMAKE_SOURCE_DIR}/ports/sdl/prompts/input_prompts.bmp
 			${ORUNNERS_APK_GAME_FILES} ${depends}
 		COMMENT "The APK: ${apk}"
 		VERBATIM)

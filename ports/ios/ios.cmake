@@ -1,9 +1,9 @@
 # Name:        ios.cmake
 # Description: the iOS and iPadOS build (Xcode, CMake's Xcode generator): OutRunners as an app on SDL 3's
 #              UIKit backend, for an iPhone or an iPad (arm64) or the Simulator, and an unsigned .ipa of it
-# Version:     0.1.0
+# Version:     0.1.1
 # Created:     25-11-2026
-# Modified:    25-11-2026
+# Modified:    21-12-2026
 # Author:      Sebastian Toyos
 #
 # Included by CMakeLists.txt when CMAKE_SYSTEM_NAME is iOS. The game is the console build with its picture
@@ -38,7 +38,8 @@ if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
 endif()
 
 # (ORUNNERS_IOS: the assets out of the player's orunners.zip on the device, main.c's ios_assets)
-set(ORUNNERS_IOS_DEFINITIONS ORUNNERS_HANDHELD ORUNNERS_SYSTEM_EXIT ORUNNERS_SCREEN_WIDE ORUNNERS_TOUCH ORUNNERS_IOS)
+set(ORUNNERS_IOS_DEFINITIONS ORUNNERS_HANDHELD ORUNNERS_SYSTEM_EXIT ORUNNERS_SCREEN_WIDE ORUNNERS_TOUCH
+	ORUNNERS_CONTROLS_PAGE ORUNNERS_IOS)
 target_compile_definitions(orunners_game_console PUBLIC ${ORUNNERS_IOS_DEFINITIONS})
 
 set(ORUNNERS_IOS_TEAM "" CACHE STRING "The development team that signs the app (none: unsigned, as the release's)")
@@ -59,10 +60,10 @@ set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(SDL3)
 
 # the app's resources, which Xcode copies into the bundle (compiling the launch screen and the asset catalog): the
-# letters of the touch controls and the menus, the ChevimanPorts splash after the SEGA presentation, the launch screen,
-# the icon
-set(ORUNNERS_IOS_RESOURCES ports/sdl/font/font.bmp console/art/chevimanports.bmp ports/ios/LaunchScreen.storyboard
-	ports/ios/Assets.xcassets)
+# letters of the touch controls and the menus, the ChevimanPorts splash after the SEGA presentation, CONTROLS' button
+# pictures, the launch screen, the icon
+set(ORUNNERS_IOS_RESOURCES ports/sdl/font/font.bmp console/art/chevimanports.bmp ports/sdl/prompts/input_prompts.bmp
+	ports/ios/LaunchScreen.storyboard ports/ios/Assets.xcassets)
 set_source_files_properties(${ORUNNERS_IOS_RESOURCES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 
 set(ORUNNERS_IOS_OUTPUTS "")

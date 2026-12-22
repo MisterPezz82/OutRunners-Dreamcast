@@ -39,7 +39,8 @@ assets it took out, and its log, `outrunners.log`. Once the assets are out the R
 The console version, WIDE to the screen's shape between the sides the notch or the Dynamic Island takes, with touch
 controls (the wheel under your left thumb, GAS and BRAKE on the right, START at the top right), or a game controller
 (MFi, Xbox, PlayStation, Switch Pro, through Apple's GameController framework): the touch controls hide when a
-controller is used. The home gesture pauses a race and writes what the game keeps.
+controller is used, and OPTIONS > CONTROLS gives each action another of its buttons. The home gesture pauses a
+race and writes what the game keeps.
 
 NETWORK races up to four devices on the same local network, computers, phones and Switches alike. iOS gives an app
 no broadcasts without Apple's entitlement, so the game finds the rooms by asking each address of the local network
