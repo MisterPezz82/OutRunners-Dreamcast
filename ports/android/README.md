@@ -22,8 +22,10 @@ APK, as SegaSonic's port is. It is the same game as on a computer, with what a p
   at the screen's edge never ends a game.
 - **No EXIT** on the title's menu: Android's home leaves the game, as it leaves any other. Going to the
   background pauses a race and writes what the game keeps.
-- **The board's video is drawn on several cores** (`runtime/src/workers.c`): its rows on up to three of the
-  phone's cores beside the game's, the left screen alone in a one player game.
+- **The board's video is drawn on the GPU** (2.0, OpenGL ES 3), the left screen alone in a one player game. Where
+  the GPU does not keep 60 frames a second and the processor is quicker at it, the game goes to the processor by
+  itself, once a run, the same picture, and `outrunners.log` says so: its rows on up to three of the phone's cores
+  beside the game's (`runtime/src/workers.c`), as up to 1.4.
 
 What the game writes (its settings, the EEPROM, the bookkeeping, TIME ATTACK's times) stays in the app's own
 folder; its log, `outrunners.log`, is in `Android/data/io.github.cheviman.outrunners/files/` on the phone's

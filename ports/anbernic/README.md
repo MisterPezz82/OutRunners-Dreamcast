@@ -13,8 +13,10 @@ is the same game as on a computer, with what a handheld asks for:
   buttons it has until then).
 - **MENU leaves the game**, as it leaves the firmware's other games; the volume keys turn the game's volume
   (OPTIONS > SOUND's VOLUME).
-- **The board's video on the four cores** (`runtime/src/workers.c`), the left screen alone in a one player
-  game (`s32_video_show_screens`).
+- **The board's video on the GPU** (2.0, OpenGL ES 3), the left screen alone in a one player game
+  (`s32_video_show_screens`). Where the GPU does not keep 60 frames a second and the processor is quicker at it, the
+  game goes to the processor by itself, once a run, the same picture, and `outrunners.log` says so: the video on the
+  four cores (`runtime/src/workers.c`), as up to 1.4.
 - **No first run on the handheld**: the game's graphics, sound and data come in its folder, taken out of
   the player's ROM set on the player's computer by OutRunners Anbernic.
 

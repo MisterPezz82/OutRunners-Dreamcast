@@ -2,7 +2,7 @@
  *    Name:        main.c
  *    Description: the game in a window: SDL2 shows its screens, plays its sound, reads the controls and
  *                 keeps the pace, around the same game and board the headless runs check
- *    Version:     0.1.11
+ *    Version:     0.1.12
  *    Created:     21-10-2026
  *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
@@ -56,6 +56,8 @@
  *    them all to the video, as where it cannot, --cpu-layers the layers, --cpu-sprites the sprites; --gpu-check
  *    has both draw them and compares the GPU's frames, read back, with the video's, pixel for pixel, in
  *    outrunners.log.
+ *    A game device whose GPU does not keep the frames at 60 a second goes to --cpu-mixer's by itself, once a run,
+ *    where its processor is quicker at it (watch_pace); outrunners.log says so.
  *
  *    Controls (the cabinet's player 1; player 2 on the second game controller):
  *      left, right arrows             the wheel (it comes back to the centre when let go)
@@ -1207,16 +1209,53 @@ static const uint32_t *controls_only(void)
 }
 #endif
 
+#ifdef ORUNNERS_HANDHELD
+/* The sprite buffers where the frames go from the GPU to the CPU or back (watch_pace): the sprites of a frame are
+   drawn before it, into one of two buffers, and each side has buffers of its own. The other side's are drawn as well
+   (sprites_on_both) until both of its buffers hold what this one's do, each erased and drawn there since: the frame
+   that changes sides is the same in every pixel */
+static bool sprites_on_both;
+static s32_mix_place sprites_place = S32_MIX_HERE;    /* (where the sprites sent now are drawn) */
+static bool cpu_sprites_whole[2] = { true, true }, gpu_sprites_whole[2] = { true, true };
+
+/* The board's sprites (s32_board.sprites_due): the buffer shown erased, and then the list drawn into it, the other
+   one shown (s32_video_sprites) */
+static void on_sprites_due(bool erase, bool draw)
+{
+	static int shown;
+
+	if (erase)
+	{
+		cpu_sprites_whole[shown] = true;    /* (the video erases its own always) */
+		gpu_sprites_whole[shown] = sprites_place != S32_MIX_HERE;
+	}
+	if (draw)
+	{
+		if (sprites_place == S32_MIX_ELSEWHERE)
+			cpu_sprites_whole[shown] = false;
+		else if (sprites_place == S32_MIX_HERE)
+			gpu_sprites_whole[shown] = false;
+		shown ^= 1;
+	}
+	s32_video_sprites(erase, draw);
+}
+#endif
+
 /* Where the frame about to be drawn is mixed: on the GPU, but for the frames' hashes, which are the video's */
 static void choose_mix_place(void)
 {
 	const bool here = !gpu_mixer || video_hashes;
-
 	const s32_mix_place place = here ? S32_MIX_HERE : (gpu_check ? S32_MIX_BOTH : S32_MIX_ELSEWHERE);
+	s32_mix_place sprites = gpu_sprites ? place : S32_MIX_HERE;
 
+#ifdef ORUNNERS_HANDHELD
+	if (sprites_on_both)
+		sprites = S32_MIX_BOTH;
+	sprites_place = sprites;
+#endif
 	s32_video_mix_place(place);
 	s32_video_layers_elsewhere(gpu_layers);
-	s32_video_sprites_place(gpu_sprites ? place : S32_MIX_HERE);
+	s32_video_sprites_place(sprites);
 }
 
 /* --gpu-check: the frame the GPU mixed into 'place', read back, against the video's */
@@ -1478,6 +1517,19 @@ static uint32_t frames_skipped;    /* the frames not drawn, behind the game's pa
 #endif
 #endif
 
+#ifdef ORUNNERS_PACE_TEST
+/* watch_pace's check on a computer: SLOW_CPU, the milliseconds a frame the CPU mixes takes at least (SLOW_GPU,
+   in gl_mixer.c, the times the GPU mixes each) */
+static void test_cpu_load(uint64_t start)
+{
+	const char *const asked = SDL_getenv("SLOW_CPU");
+	const uint64_t least = asked ? SDL_strtoul(asked, NULL, 10) * SDL_GetPerformanceFrequency() / 1000 : 0;
+
+	while (!gpu_mixer && SDL_GetPerformanceCounter() - start < least)
+		;
+}
+#endif
+
 static void on_frame_shown(void)
 {
 	/* the video draws the screens the window shows alone (both where the frames' hashes are written, or the
@@ -1506,6 +1558,9 @@ static void on_frame_shown(void)
 
 	choose_mix_place();
 	s32_video_draw_frame();
+#ifdef ORUNNERS_PACE_TEST
+	test_cpu_load(start);
+#endif
 	drawn = SDL_GetPerformanceCounter();
 	show_screens();
 	pace_video += drawn - start;
@@ -2726,6 +2781,146 @@ static void log_pace(bool work_done)
 }
 #endif
 
+#ifdef ORUNNERS_HANDHELD
+/* ---- a device whose GPU is slower than its processor: the frames mixed by the CPU (issue 81) ---- */
+
+#define WATCH_FRAMES 40     /* the frames a measure takes */
+#define WATCH_SLOW 6        /* the measures in a row under the pace that say the GPU does not keep it: four seconds at 60
+                               a second, so that a hitch, a second of them even, is not taken for it */
+#define WATCH_COMPARED 3    /* the measures of the CPU's frames: two seconds */
+#define WATCH_FROM 300      /* the first frames, not measured: the shaders made, the graphics sent up */
+#define WATCH_SETTLE 30     /* the first ones on the CPU, not measured: the GPU's last, the cores' speed going up */
+
+typedef enum { WATCH_GPU, WATCH_TO_CPU, WATCH_CPU, WATCH_TO_GPU, WATCH_DONE } watch_step;
+
+/* A frame's time ('taken', its wait for the pace in it) into the measure under way: true when the measure is done,
+   the frames' mean in 'mean'. With the wait, a late frame the next ones make up for is no loss of pace: at 60 a
+   second the mean is a frame's time however uneven they are, and longer only where the machine does not keep up */
+static bool measure_pace(uint64_t taken, uint64_t *mean)
+{
+	static uint64_t sum;
+	static int count;
+
+	sum += taken;
+	if (++count < WATCH_FRAMES)
+		return false;
+	*mean = sum / WATCH_FRAMES;
+	sum = 0;
+	count = 0;
+	return true;
+}
+
+/* The middle one of some measures (which it puts in order): a hitch in one of them does not count */
+static uint64_t middle_measure(uint64_t *means, int count)
+{
+	for (int index = 1; index < count; index++)
+		for (int at = index; at > 0 && means[at] < means[at - 1]; at--)
+		{
+			const uint64_t longer = means[at - 1];
+
+			means[at - 1] = means[at];
+			means[at] = longer;
+		}
+	return means[count / 2];
+}
+
+/* Each frame's end: where the GPU mixes the frames and WATCH_SLOW measures in a row are under 60 a second (by 3 in
+   100), the CPU mixes them, as with --cpu-mixer, and is measured the same; it goes on with them if it keeps the pace or
+   is quicker than the GPU was (by 5 in 100), else the GPU has them back. Once a run: it is not looked at again */
+static void watch_pace(void)
+{
+	static watch_step step;
+	static uint64_t last, gpu_time;
+	static uint64_t means[WATCH_SLOW];
+	static uint32_t frames;
+	static int measured;
+	const uint64_t frequency = SDL_GetPerformanceFrequency();
+	const uint64_t kept = frequency * 103 / (S32_FRAME_RATE * 100);    /* (a frame's time and 3 in 100 more) */
+	const uint64_t now = SDL_GetPerformanceCounter();
+	const uint64_t taken = now - last;
+	const bool stopped = last == 0 || taken > frequency / 4;    /* (the pause, the app in the background, a load) */
+	uint64_t mean = 0;
+
+	if (step == WATCH_DONE)
+		return;
+	last = now;
+	switch (step)
+	{
+		case WATCH_GPU:
+			if (!gpu_mixer || gpu_check || video_hashes)
+			{
+				step = WATCH_DONE;    /* (the CPU's already, or a check that wants them where they are) */
+				break;
+			}
+			if (++frames <= WATCH_FROM || stopped || !(gpu_mixed[0] || gpu_mixed[1]) || !measure_pace(taken, &mean))
+				break;    /* (a black screen or the splash is no work of the GPU's mixer) */
+			if (mean <= kept)
+				measured = 0;
+			else
+				means[measured++] = mean;
+			if (measured < WATCH_SLOW)
+				break;
+			gpu_time = middle_measure(means, measured);
+			sprites_on_both = gpu_sprites;
+			step = WATCH_TO_CPU;
+			break;
+		case WATCH_TO_CPU:
+			if (!gpu_mixer)
+			{
+				sprites_on_both = false;    /* (the GPU failed meanwhile: draw_on_gpu said so) */
+				step = WATCH_DONE;
+				break;
+			}
+			if (sprites_on_both && !(cpu_sprites_whole[0] && cpu_sprites_whole[1]))
+				break;
+			sprites_on_both = false;
+			gpu_mixer = false;
+			s32_video_sprite_ops_done();    /* (what the GPU did not take: it starts from an erase if it comes back) */
+			fprintf(stderr, "gl: %.1f frames a second with the GPU mixing them: the CPU mixes them, to compare (frame %"
+				PRIu64 ")\n", (double)frequency / (double)gpu_time, program_frames());
+			log_written();
+			frames = 0;
+			measured = 0;
+			next_frame = SDL_GetPerformanceCounter();    /* (at its own pace, not after the GPU's lost time) */
+			step = WATCH_CPU;
+			break;
+		case WATCH_CPU:
+			/* (a frame described is a black one: s32_video_mixing) */
+			if (++frames <= WATCH_SETTLE || stopped || s32_video_mixing(0)->mixed || !measure_pace(taken, &mean))
+				break;
+			means[measured++] = mean;
+			if (measured < WATCH_COMPARED)
+				break;
+			mean = middle_measure(means, measured);
+			if (mean <= kept || mean < gpu_time * 95 / 100)
+			{
+				fprintf(stderr, "gl: %.1f frames a second with the CPU mixing them, %.1f with the GPU: the CPU mixes them "
+					"from here on, as with --cpu-mixer\n", (double)frequency / (double)mean,
+					(double)frequency / (double)gpu_time);
+				step = WATCH_DONE;
+			}
+			else
+			{
+				fprintf(stderr, "gl: %.1f frames a second with the CPU mixing them, %.1f with the GPU: the GPU mixes them "
+					"from here on\n", (double)frequency / (double)mean, (double)frequency / (double)gpu_time);
+				sprites_on_both = gpu_sprites;
+				step = WATCH_TO_GPU;
+			}
+			log_written();
+			break;
+		case WATCH_TO_GPU:
+			if (sprites_on_both && !(gpu_sprites_whole[0] && gpu_sprites_whole[1]))
+				break;
+			sprites_on_both = false;
+			gpu_mixer = true;
+			step = WATCH_DONE;
+			break;
+		case WATCH_DONE:
+			break;
+	}
+}
+#endif
+
 #ifndef ORUNNERS_HANDHELD
 /* The screen paces the frames (apply_vsync): the sound plays at the pace they give it, a little faster or slower
    as its queue grows or shrinks around 3 frames (by half a percent at most, which no ear hears: 59.94 Hz takes a
@@ -2832,6 +3027,8 @@ static void on_frame_done(void)
 		wait_for_frame();
 #ifdef ORUNNERS_HANDHELD
 	log_pace(false);
+	if (!fast)
+		watch_pace();
 #endif
 }
 
@@ -3573,6 +3770,8 @@ int main(int argc, char **argv)
 		SDL_GL_ResetAttributes();
 		window = SDL_CreateWindow(TITLE, 640, 480, SDL_WINDOW_FULLSCREEN);
 	}
+#elif defined(ORUNNERS_PACE_TEST)
+	window = SDL_CreateWindow(TITLE, 1280, 720, 0);    /* (a device's game in a computer's window) */
 #elif defined(ORUNNERS_HANDHELD)
 	window = SDL_CreateWindow(TITLE, 640, 480, SDL_WINDOW_FULLSCREEN);    /* (SDL 3's full screen: the desktop's mode) */
 #else
@@ -3656,6 +3855,9 @@ int main(int argc, char **argv)
 	s32_init(NULL);
 	s32_video_init_graphics(assets_graphics());
 	s32_board.frame_shown = on_frame_shown;
+#ifdef ORUNNERS_HANDHELD
+	s32_board.sprites_due = on_sprites_due;
+#endif
 	game_sound_open();
 #ifdef ORUNNERS_CONSOLE
 	sound_join_sides(true);

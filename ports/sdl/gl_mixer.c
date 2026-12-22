@@ -1,9 +1,9 @@
 /**
  *    Name:        gl_mixer.c
  *    Description: a screen's frame mixed on the GPU (gl_mixer.h)
- *    Version:     0.1.4
+ *    Version:     0.1.5
  *    Created:     19-12-2026
- *    Modified:    20-12-2026
+ *    Modified:    21-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -1375,6 +1375,19 @@ bool gl_mixer_draw(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect 
 	glUniform1i(gl.swap, gl.swap_red_blue);
 	glViewport(place->x, place->y, place->w, place->h);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+#ifdef ORUNNERS_PACE_TEST
+	{
+		/* (main.c's watch_pace checked on a computer: a slow GPU, the frame mixed SLOW_GPU times more from the frame
+		   SLOW_GPU_FROM to the frame SLOW_GPU_TO, the same pixels each time) */
+		const char *const asked = SDL_getenv("SLOW_GPU"), *const from = SDL_getenv("SLOW_GPU_FROM");
+		const char *const to = SDL_getenv("SLOW_GPU_TO");
+		const bool slow = asked && (!from || mixing->frame >= SDL_strtoul(from, NULL, 10))
+			&& (!to || mixing->frame <= SDL_strtoul(to, NULL, 10));
+
+		for (unsigned long again = slow ? SDL_strtoul(asked, NULL, 10) : 0; again > 0; again--)
+			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	}
+#endif
 	put_state_back(&state);
 	return true;
 }

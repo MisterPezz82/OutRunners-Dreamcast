@@ -351,6 +351,14 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 			target_sources(outrunners PRIVATE ports/sdl/touch.c)
 			target_compile_definitions(outrunners PRIVATE ORUNNERS_TOUCH ORUNNERS_TOUCH_TEST)
 		endif()
+		# another: OutRunners as a game device's build (the Switch's and Android's defines) in a computer's window,
+		# its GPU and its CPU as slow as the environment's SLOW_GPU and SLOW_CPU ask, to check that the frames go
+		# from one to the other (main.c's watch_pace)
+		option(ORUNNERS_PACE_TEST "Build OutRunners as a game device's, with a GPU or a CPU made slow" OFF)
+		if(ORUNNERS_PACE_TEST)
+			target_compile_definitions(orunners_game_console PUBLIC ORUNNERS_HANDHELD ORUNNERS_SCREEN_WIDE)
+			target_compile_definitions(outrunners PRIVATE ORUNNERS_PACE_TEST)
+		endif()
 		set_target_properties(outrunners PROPERTIES OUTPUT_NAME "OutRunners"
 			MACOSX_BUNDLE_BUNDLE_NAME "OutRunners" MACOSX_BUNDLE_GUI_IDENTIFIER io.github.cheviman.outrunners)
 		set_source_files_properties(ports/sdl/prompts/input_prompts.bmp ports/sdl/font/font.bmp

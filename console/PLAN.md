@@ -1234,6 +1234,33 @@ merged here; this repository adds console/, the ports and their documents.
   leaves the control it waits for as it was. Checked on Windows, a build with the phone's defines and a virtual
   DualShock 4: the page, R3 made the gas and written in controls.ini, a touch and the back leaving BRAKE as it was; the
   APK has the pictures. Not tried: a phone; iOS's app (Xcode's build is the CI's).
+- **A device whose GPU does not keep the pace goes to the CPU's video by itself** (from issue 81; prevention, no
+  player has said so): 2.0's GPU mixing was tried on no Android phone, Anbernic nor R36S, and only the Switch has its
+  CPU's set. main.c's watch_pace, on the game devices' builds alone, measures the frames the GPU mixes 40 at a time
+  from the frame 300 on, their wait for the pace in them (a late frame the next ones make up for is no loss of pace; a
+  stop of a quarter of a second, the pause, the background, a load, is not measured). Six measures in a row under 60 a
+  second by 3 in 100: the CPU mixes the frames, as with --cpu-mixer, 30 to settle and three measures; it keeps them if
+  the middle one is at the pace or 5 in 100 quicker than the GPU's, else the GPU has them back.
+  Once a run, never looked at again; outrunners.log has a line for the change and one for the choice, with both paces.
+  No frame is left out for it. The sprites of a frame are drawn before it, into one of two buffers, and each side has
+  its own: before a change both sides draw them until the other side's two buffers were each erased and drawn there.
+  Which is quicker, before a device says: Android's phones differ too much, their CPU had 1.x's video on up to four
+  cores; the Anbernic's H700 (four Cortex-A53, Mali-G31) ran 1.x with every frame drawn, its frame's time never
+  written down here; the R36S's CPU took about 20 ms a frame in 1.4 with a quarter of a race's frames left out, so its
+  CPU would not reach 60 with every frame drawn, and whether its Mali-G31 does better only an R36S can say: there the
+  comparison may well keep the GPU. iOS draws with Metal, where the CPU has always mixed them: nothing to watch. The
+  Switch's stays the CPU's. What it cannot tell: the two measures are of different seconds of the game, so a race that
+  ends between them favours the CPU.
+  ORUNNERS_PACE_TEST builds OutRunners with the devices' defines in a computer's window; SLOW_GPU mixes each frame that
+  many times more (from the frame SLOW_GPU_FROM to SLOW_GPU_TO), SLOW_CPU makes the CPU's frames take that many ms. Checked on
+  Windows (RTX 3090, OpenGL 4.6), --frame-hashes against --cpu-mixer's: a race with the GPU at 14.5 frames a second
+  goes to the CPU 212 frames after it slowed, 60 then, 2,701 frames the same; with the CPU slower still (13.4 against
+  26.9) back to the GPU, 2,401 the same; 2 PLAYERS (42.1, then 60), 2,501 the same; the GPU as it is, no change in
+  3,601 frames, a stop of half a second among them, the same; the GPU slow for 60 frames alone (4 seconds of them), no
+  change. Without the sprites on both sides 2 frames differ, so the check sees it. A run beside another that filled the
+  GPU (before the measures were six) changed at the frame 823: a GPU busy with something else counts as slow. Built
+  with no warnings of the game's: Windows, Android, the Anbernic, the R36S, the Switch.
+  Not tried: any device.
 
 ## To do
 
