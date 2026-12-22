@@ -2,7 +2,7 @@
  *    Name:        console.c
  *    Description: the console build's own versions of the game functions console/replaced.txt lists, and
  *                 what it tells the port
- *    Version:     0.1.7
+ *    Version:     0.1.8
  *    Created:     29-10-2026
  *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
@@ -377,12 +377,14 @@ uint32_t check_game_start(uint32_t mode)
 			return GAME_MODE_RESTART;
 		}
 	}
-	if ((console.demo_seats & (1u << screen->index)) && !(screen->index == LEFT_SEAT && console_network_start_pending()))
+	if (console.demo_seats & (1u << screen->index))
 	{
 		/* (the network's link has just cleared the race records: the demo race's car, which the right seat's screen
-		   draws unseen behind the menu, would take its frame from an empty one and stop the game, issue 43) */
+		   draws unseen behind the menu, would take its frame from an empty one and stop the game, issue 43. Its
+		   mode may be the entry invitation's by now, race_entries_update's of this frame, the host's entries here
+		   already: its first step still draws the demo's cars) */
 		console.demo_seats &= (uint8_t)~(1u << screen->index);
-		if (mode == GAME_MODE_DEMO_RACE)
+		if (mode != GAME_MODE_PLAY)
 		{
 			AS32(screen->game_mode) = GAME_MODE_RESTART;
 			return GAME_MODE_RESTART;
@@ -440,11 +442,12 @@ uint32_t check_game_start(uint32_t mode)
 		console.two_players = false;    /* (the race of both is over) */
 	if (console.classic && mode != GAME_MODE_PLAY && SCREEN(SCREEN_2)->game_mode != GAME_MODE_PLAY)
 		console.classic = false;
-	if (console_network_start_pending() && mode >= GAME_MODE_TITLE && mode <= GAME_MODE_RANKING)
+	if (console_network_start_pending() && ((mode >= GAME_MODE_TITLE && mode <= GAME_MODE_RANKING)
+		|| mode == GAME_MODE_ENTRY_INVITATION))
 	{
 		/* the network room's START: an ARCADE race of all its devices (network.c), both seats of one with
-		   two players as 2 PLAYERS starts them */
-		console.demo_seats &= (uint8_t)~1u;    /* (its race ends the left seat's demo, if one ran) */
+		   two players as 2 PLAYERS starts them. From the entry invitation too: the host's entries, here with its
+		   START, have shown it (race_entries_update), and the START waited there while the host raced alone */
 		if (console_network_take_start() == 2)
 		{
 			console.two_players = true;

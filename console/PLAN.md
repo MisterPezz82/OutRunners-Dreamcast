@@ -1277,12 +1277,23 @@ merged here; this repository adds console/, the ports and their documents.
   race_car_body_wheel_kinds, and a rider's animation from there. The arcade reads some other word of its ROM; here it is
   an access violation, or not, by what lies there. 2.0.1's check (a number at a time) could not see it, and its 60 races
   pressed START at the frame 1300, before the demo. Now a seat whose demo race runs goes back to the title as the
-  records are cleared, at the link's start and its end (console.demo_seats), and another device's car keeps the model
-  it was made of and an animation of that model's (keep_car_model: a choice of car that comes late; not seen happen).
-  Checked with two headless games on one computer: START at the frames 1560 and 1700 stops the build before (one of the
-  two, both), and races on with the fix, the two with different cars; menu, two_players and the first 6,500 frames of
-  arcade_niagara and reverse the same as before, state and picture; over 60,000 frames of races no car's animation
-  outside its model's. Not tried: two devices.
+  records are cleared, at the link's start and its end (end_demo_races, console.demo_seats), whatever mode it is in by
+  then: with the host's entries here together with its START, race_entries_update has already put it in the entry
+  invitation, whose first step still draws the demo's cars (the fix's first version missed it: one stop in some 90
+  STARTs, nine of ten with the START 12 frames late). And another device's car keeps the model it was made of and an
+  animation of that model's, from the frame it is made in (keep_car_model; a record without its animation yet stopped
+  both devices).
+- **The host racing alone after its START** (found with the above, no player has said so): the same entry invitation on
+  the left seat's screen, where the START was not taken: that device stayed out and the host waited its 10 seconds. The
+  START is taken there too.
+- **Each device in a race of its own** (the same): the devices keep the newest block of each other, so two entries a
+  frame apart whose blocks came together lost the first, and a device that lost the host's hosted its own race (3 of 8
+  with the network read every 6 frames). Machine 1 takes the next entry once every device has seen the last, a second
+  at the most (hold_entries).
+  The three checked with pairs of headless games on one computer: 48 STARTs over the demo's frames, 17 of them with the
+  START late or the blocks 6 to 15 frames apart, no stop, no car's animation outside its model's, and both devices with
+  the same host and the same racers; menu, two_players and the first 6,500 frames of reverse the same as before, state
+  and picture. Not tried: two real devices, more than two, two players on one.
 - **A touch the system takes away** (found reading touch.c, no player has said so): SDL 3 says it with
   SDL_EVENT_FINGER_CANCELED (Android's notifications pulled down, a call), which touch_event did not know: the wheel
   or the pedal under that finger stayed held. It lets go now, as with the finger lifted. Not tried: a phone.
