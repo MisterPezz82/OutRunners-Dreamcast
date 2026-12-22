@@ -1283,6 +1283,9 @@ merged here; this repository adds console/, the ports and their documents.
   two, both), and races on with the fix, the two with different cars; menu, two_players and the first 6,500 frames of
   arcade_niagara and reverse the same as before, state and picture; over 60,000 frames of races no car's animation
   outside its model's. Not tried: two devices.
+- **A touch the system takes away** (found reading touch.c, no player has said so): SDL 3 says it with
+  SDL_EVENT_FINGER_CANCELED (Android's notifications pulled down, a call), which touch_event did not know: the wheel
+  or the pedal under that finger stayed held. It lets go now, as with the finger lifted. Not tried: a phone.
 
 ## To do
 
