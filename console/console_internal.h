@@ -58,6 +58,9 @@ typedef struct
 
 extern console_state console;
 
+/* The current screen black from this frame on, for a scene that fades in from black over one still shown (console.c) */
+void console_black_screen(void);
+
 /* The game's variables the decompilation keeps in the host's memory (struct world: player_count, link_off,
    link_failed, car_numbers, send_video_registers, wheel_motor) the console sets in both places, world->X =
    game->X = value: world is what the game's C reads, and the work RAM's copy (game) is what a frame's end

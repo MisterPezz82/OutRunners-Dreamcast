@@ -1290,6 +1290,14 @@ merged here; this repository adds console/, the ports and their documents.
   for a scanline: none there (the phosphor columns and the vignette stay). Checked with the function itself at every
   height from half to twelve times 112, 224 and 448 rows, and a frame of the game worked out with it before and after
   at 459 and 720 lines. Not tried: seen in the window.
+- **A split second of something wrong from the results to the title** (issue 31, issue 25's last report): START on the
+  ranking goes to the title at once, whose first step moves the background and sends its colours, while its fade from
+  black takes its first step a frame or two later; till then the ranking was seen with the background in pieces and the
+  title's colours. The arcade always gets there from a fade out. The same from the demo's race, the pause's QUIT GAME,
+  the network's start and the route map beside the race, as it came and as it went. Now the screen is black from that
+  same frame (console_black_screen, console.c). Checked frame by frame before and after (the ranking in 4:3, 16:9 and
+  21:9 and in its fade in, the car, the demo, QUIT GAME, RESTART, the map coming and going); 9,000 frames of ARCADE's
+  race with the same state as before. The network's start uses the same code, not tried for this.
 - **A network race's START stopping the game** (issue 43, still so in 2.0.1, its player's Steam Deck naming
   race_car_draw_part; issue 20 most likely the same): the right seat's screen, not shown, runs the attract mode behind
   the menu, its demo race from about frame 1530 on. link_set_up clears the race records, and the demo's car, of its own
@@ -1323,10 +1331,6 @@ merged here; this repository adds console/, the ports and their documents.
 - 32:9 (issue 44): for one player it would need each stage's scenery drawn further out than the game places
   it; for 2 PLAYERS side by side it is 16:9 a screen, which needs WIDE in 2 PLAYERS (today both screens are the
   board's 320).
-
-- Issue 25's last report, a split second of something wrong from the results to the title: not seen
-  pressing START on the route map or the ranking after ARCADE's race (the fades smooth, frame by frame);
-  the player to say which screen.
 
 - **The video on the GPU** (Sebas, 19-12-2026: "enviar a hardware video y sonido", "para fijar fps en todos
   lados"; his choice, OpenGL ES 3 of the port's own, so that the Switch and the Anbernic use theirs): the Switch's
