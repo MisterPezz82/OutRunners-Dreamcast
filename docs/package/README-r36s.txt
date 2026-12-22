@@ -35,9 +35,9 @@ Playing
 The console version, its 4:3 picture as large as the screen takes it: the d-pad or the left stick steers,
 L1 (or R2) is the gas, L2 the brake, Y and B shift up and down, SELECT is the radio, START starts and
 pauses; OPTIONS > CONTROLS gives each action another button. SELECT and START together leave the game
-(PortMaster's buttons). The RK3326 does not draw every frame in time: one that comes late is not drawn, so
-that the game and its sound keep their speed. What it writes goes to its folder on the card, with
-outrunners.log.
+(PortMaster's buttons). Every frame is drawn, by the GPU; where it does not keep 60 a second the game tries the
+processor, once each time it runs, and stays with the quicker (outrunners.log says which). What it writes
+goes to its folder on the card, with outrunners.log.
 
 More: github.com/cheviman/outrunners-port/blob/main/ports/r36s/README.md
 

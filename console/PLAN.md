@@ -1261,6 +1261,8 @@ merged here; this repository adds console/, the ports and their documents.
   GPU (before the measures were six) changed at the frame 823: a GPU busy with something else counts as slow. Built
   with no warnings of the game's: Windows, Android, the Anbernic, the R36S, the Switch.
   Not tried: any device.
+- 2.0.5: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.5.md: issues 85, 86 and 87,
+  CONTROLS on Android and iOS, the devices' GPU watched; the assets are 2.0.0's.
 
 ## To do
 
