@@ -1270,6 +1270,19 @@ merged here; this repository adds console/, the ports and their documents.
   Windows: the function before and after at each height from 200 to 2400, of 224 and 448 rows, both looks: the exact
   doubles alone change; a window of 640x448 (WINDOW 2, WIDE OFF) has them in both looks. Not tried: a device. At sizes
   near the double (2.05 times, say) the scanlines still come and go down the picture, as before.
+- **A network race's START stopping the game** (issue 43, still so in 2.0.1, its player's Steam Deck naming
+  race_car_draw_part; issue 20 most likely the same): the right seat's screen, not shown, runs the attract mode behind
+  the menu, its demo race from about frame 1530 on. link_set_up clears the race records, and the demo's car, of its own
+  model, took its frame from an empty one: an animation before its model's first, past the end of
+  race_car_body_wheel_kinds, and a rider's animation from there. The arcade reads some other word of its ROM; here it is
+  an access violation, or not, by what lies there. 2.0.1's check (a number at a time) could not see it, and its 60 races
+  pressed START at the frame 1300, before the demo. Now a seat whose demo race runs goes back to the title as the
+  records are cleared, at the link's start and its end (console.demo_seats), and another device's car keeps the model
+  it was made of and an animation of that model's (keep_car_model: a choice of car that comes late; not seen happen).
+  Checked with two headless games on one computer: START at the frames 1560 and 1700 stops the build before (one of the
+  two, both), and races on with the fix, the two with different cars; menu, two_players and the first 6,500 frames of
+  arcade_niagara and reverse the same as before, state and picture; over 60,000 frames of races no car's animation
+  outside its model's. Not tried: two devices.
 
 ## To do
 

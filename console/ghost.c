@@ -271,6 +271,7 @@ void race_cars_start(void)
 	uint32_t model, car_number;
 
 	original_race_cars_start();
+	console_network_cars_started();
 	if (!console.time_attack || ghost.raced < 0 || screen->index != LEFT_SEAT)
 		return;
 	model = RACE_MODEL(record) & 7u;

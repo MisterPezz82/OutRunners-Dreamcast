@@ -2,9 +2,9 @@
  *    Name:        console.c
  *    Description: the console build's own versions of the game functions console/replaced.txt lists, and
  *                 what it tells the port
- *    Version:     0.1.6
+ *    Version:     0.1.7
  *    Created:     29-10-2026
- *    Modified:    05-12-2026
+ *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -377,6 +377,17 @@ uint32_t check_game_start(uint32_t mode)
 			return GAME_MODE_RESTART;
 		}
 	}
+	if ((console.demo_seats & (1u << screen->index)) && !(screen->index == LEFT_SEAT && console_network_start_pending()))
+	{
+		/* (the network's link has just cleared the race records: the demo race's car, which the right seat's screen
+		   draws unseen behind the menu, would take its frame from an empty one and stop the game, issue 43) */
+		console.demo_seats &= (uint8_t)~(1u << screen->index);
+		if (mode == GAME_MODE_DEMO_RACE)
+		{
+			AS32(screen->game_mode) = GAME_MODE_RESTART;
+			return GAME_MODE_RESTART;
+		}
+	}
 	if (screen->index != LEFT_SEAT)
 	{
 		switch (console_side_map_frame(side_map_due(mode)))
@@ -433,6 +444,7 @@ uint32_t check_game_start(uint32_t mode)
 	{
 		/* the network room's START: an ARCADE race of all its devices (network.c), both seats of one with
 		   two players as 2 PLAYERS starts them */
+		console.demo_seats &= (uint8_t)~1u;    /* (its race ends the left seat's demo, if one ran) */
 		if (console_network_take_start() == 2)
 		{
 			console.two_players = true;
