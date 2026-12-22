@@ -1226,8 +1226,21 @@ merged here; this repository adds console/, the ports and their documents.
   were let be, so the whole game ran at 57; 1.4.5 did not show such a frame and kept 60. The time late frames take is
   owed to the game now (refreshes_owed): the next frame is left out for it, never two in a row, and a frame left out
   is not drawn by the filter either. Checked on Windows with a 60 Hz screen made up, one frame of 24 late: 57.4
-  frames a second before, 60 after; none late, 60 and none left out in both. Not tried: a Raspberry Pi 4; why the
-  menu's page costs its GPU more than a race is not measured (the darkened page parts the sprites' drawing in three).
+  frames a second before, 60 after; none late, 60 and none left out in both. Not tried: a Raspberry Pi 4.
+- **What the frames ask of the GPU** (for issue 86: the page held 60 with the other filters, so CRT took a page near
+  the limit over it). The shaders made to count their own texture reads, WIDE 16:9: OPTIONS > VIDEO took about 3.6
+  million a frame (layers 1.54, mixing 1.24, sprites 0.79), as much as a heavy race scene, and its darkening, a shadow
+  over the whole screen between the title's sprites and the letters, parted the sprites' drawing in three by its draw
+  buffers, which a GPU that draws by tiles pays by writing its tiles out and reading them back. Now (gl_mixer.c): a
+  sprite's pixel reads once how far its row's end is (counted when the ROM goes up; 16 MB more of texture), not every
+  word before its own; a layer's row of one run does not read its runs; the mixing reads the row's empty layers and
+  the group's list once a pixel, not once a layer; what a sprite does not write is masked (glColorMaski; in OpenGL ES
+  3 GL_OES/EXT_draw_buffers_indexed, else the draw buffers change as before). About 2.0 million a frame there, 43%
+  less, the sprites in one go; the races ask less too. The same pixels (--gpu-check): 55,667 frames in seven runs
+  (Niagara, BAD BOY, REVERSE, TIME ATTACK, 2 PLAYERS, the menus twice), OpenGL and OpenGL ES, WIDE 16:9 to 21:9, with
+  the masks and without, 0 differ; as a control, a row's end taken one word off differs in 3,684 of 3,833. Mesa's
+  compiler takes the shaders (OpenGL ES 3.2 and GLSL 1.30, in WSL). Not tried: a Raspberry Pi 4, so neither its time
+  nor that this was all of the issue's cause; the Anbernic and the R36S with the bigger texture.
 - **CONTROLS on Android and iOS** (Sebas, 21-12-2026, before players ask): OPTIONS > CONTROLS for a game controller's
   buttons (ORUNNERS_CONTROLS_PAGE), its pictures (input_prompts.bmp) in the APK and the app, PlayStation's symbols for
   its controllers; the touch controls stay fixed. A phone may have neither key nor button: a touch, or Android's back,
