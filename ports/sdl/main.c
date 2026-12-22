@@ -583,11 +583,32 @@ static int scaled_times;
 static SDL_Texture *crt_overlay;
 static int crt_width, crt_height, crt_rows, crt_soft;
 
-/* For each pixel of the shown picture: its game row's scanline (bright in the middle, dark at the edges),
-   the column's phosphor (red, green, blue in turn), and the vignette toward the edges. At exactly twice the game's
-   size (640x448: an Anbernic, an R36S, a Switch's 2 PLAYERS) a row's two lines are as far from its middle, as dark
-   as each other, and no scanline showed: there the first keeps all its light and the second gives up what both did,
-   the picture as bright as it was */
+/* How bright a line of a picture of 'height' lines is, its game row's scanline: 1 in the row's middle, less toward its
+   edges. By its place among the row's lines, not by where it falls between the row's edges: at a size that is no whole
+   number of times the game's (720 or 1080 lines, a window of any size) that place drifts from row to row, and with it
+   the scanlines came and went down the picture. A row of two lines (640x448: an Anbernic, an R36S, a Switch's 2
+   PLAYERS) has them as far from its middle, as dark as each other, and no scanline showed: the first keeps all its
+   light and the second gives up what both did. Under two lines a row there is no room for a scanline: none */
+static double scanline(int y, int height, int rows)
+{
+	const int row = (int)((2 * (int64_t)y + 1) * rows / (2 * (int64_t)height));
+	int first = y, end = y + 1;
+	double middle;
+
+	if (height < 2 * rows)
+		return 1.0;
+	while (first > 0 && (2 * (int64_t)first - 1) * rows / (2 * (int64_t)height) == row)
+		first--;
+	while (end < height && (2 * (int64_t)end + 1) * rows / (2 * (int64_t)height) == row)
+		end++;
+	middle = sin(3.14159265358979 * (y - first + 0.5) / (end - first));
+	if (end - first > 2)
+		return middle;
+	return y == first ? 1.0 : 2.0 * middle - 1.0;
+}
+
+/* For each pixel of the shown picture: its game row's scanline, the column's phosphor (red, green, blue in turn), and
+   the vignette toward the edges */
 static void make_crt_overlay(int width, int height, int rows, int soft)
 {
 	const struct crt_look *const look = &crt_looks[soft];
@@ -607,10 +628,7 @@ static void make_crt_overlay(int width, int height, int rows, int soft)
 		return;
 	for (int y = 0; y < height; y++)
 	{
-		const double row = (y + 0.5) * rows / height;
-		const double middle = sin(3.14159265358979 * (row - floor(row)));    /* (1 in the row's middle, 0 at its edges) */
-		const double bright = height != 2 * rows ? middle : (y % 2 == 0 ? 1.0 : 2.0 * middle - 1.0);
-		const double scan = 1.0 - look->scanline_dark * (1.0 - bright);
+		const double scan = 1.0 - look->scanline_dark * (1.0 - scanline(y, height, rows));
 		const double dy = (2.0 * y / height - 1.0);
 
 		for (int x = 0; x < width; x++)

@@ -1282,7 +1282,14 @@ merged here; this repository adds console/, the ports and their documents.
   what both gave up (0.736 of the first in CRT, 0.854 in CRT SOFT), so the picture is as bright as before. Checked on
   Windows: the function before and after at each height from 200 to 2400, of 224 and 448 rows, both looks: the exact
   doubles alone change; a window of 640x448 (WINDOW 2, WIDE OFF) has them in both looks. Not tried: a device. At sizes
-  near the double (2.05 times, say) the scanlines still come and go down the picture, as before.
+  near the double (2.05 times, say) the scanlines still came and went down the picture: the next entry.
+- **CRT's scanlines at any size**: a line's place was worked out from where it falls between its row's edges, which at a
+  size that is no whole number of times the game's drifts from row to row, so that the scanlines came and went down the
+  picture (720 lines: a row's darkening from 0.21 to 0.42; 459 lines: from none to 0.45). By its place among its row's
+  lines now (scanline, main.c): 0.22 to 0.24 and 0.22 to 0.26. Under twice the size a row has a line or two, no room
+  for a scanline: none there (the phosphor columns and the vignette stay). Checked with the function itself at every
+  height from half to twelve times 112, 224 and 448 rows, and a frame of the game worked out with it before and after
+  at 459 and 720 lines. Not tried: seen in the window.
 - **A network race's START stopping the game** (issue 43, still so in 2.0.1, its player's Steam Deck naming
   race_car_draw_part; issue 20 most likely the same): the right seat's screen, not shown, runs the attract mode behind
   the menu, its demo race from about frame 1530 on. link_set_up clears the race records, and the demo's car, of its own
