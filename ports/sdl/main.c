@@ -2,9 +2,9 @@
  *    Name:        main.c
  *    Description: the game in a window: SDL2 shows its screens, plays its sound, reads the controls and
  *                 keeps the pace, around the same game and board the headless runs check
- *    Version:     0.1.12
+ *    Version:     0.1.13
  *    Created:     21-10-2026
- *    Modified:    21-12-2026
+ *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -584,7 +584,10 @@ static SDL_Texture *crt_overlay;
 static int crt_width, crt_height, crt_rows, crt_soft;
 
 /* For each pixel of the shown picture: its game row's scanline (bright in the middle, dark at the edges),
-   the column's phosphor (red, green, blue in turn), and the vignette toward the edges */
+   the column's phosphor (red, green, blue in turn), and the vignette toward the edges. At exactly twice the game's
+   size (640x448: an Anbernic, an R36S, a Switch's 2 PLAYERS) a row's two lines are as far from its middle, as dark
+   as each other, and no scanline showed: there the first keeps all its light and the second gives up what both did,
+   the picture as bright as it was */
 static void make_crt_overlay(int width, int height, int rows, int soft)
 {
 	const struct crt_look *const look = &crt_looks[soft];
@@ -605,7 +608,9 @@ static void make_crt_overlay(int width, int height, int rows, int soft)
 	for (int y = 0; y < height; y++)
 	{
 		const double row = (y + 0.5) * rows / height;
-		const double scan = 1.0 - look->scanline_dark * (1.0 - sin(3.14159265358979 * (row - floor(row))));
+		const double middle = sin(3.14159265358979 * (row - floor(row)));    /* (1 in the row's middle, 0 at its edges) */
+		const double bright = height != 2 * rows ? middle : (y % 2 == 0 ? 1.0 : 2.0 * middle - 1.0);
+		const double scan = 1.0 - look->scanline_dark * (1.0 - bright);
 		const double dy = (2.0 * y / height - 1.0);
 
 		for (int x = 0; x < width; x++)

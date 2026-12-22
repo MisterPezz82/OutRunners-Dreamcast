@@ -1263,6 +1263,13 @@ merged here; this repository adds console/, the ports and their documents.
   Not tried: any device.
 - 2.0.5: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.5.md: issues 85, 86 and 87,
   CONTROLS on Android and iOS, the devices' GPU watched; the assets are 2.0.0's.
+- **CRT's scanlines at exactly twice the game's size** (found after 2.0.5, from a question in issue 87): 640x448, an
+  Anbernic's and an R36S's always and a Switch's 2 PLAYERS, had none: a row's two lines are at a quarter and three
+  quarters of it, as dark as each other. make_crt_overlay gives the first all its light there and takes from the second
+  what both gave up (0.736 of the first in CRT, 0.854 in CRT SOFT), so the picture is as bright as before. Checked on
+  Windows: the function before and after at each height from 200 to 2400, of 224 and 448 rows, both looks: the exact
+  doubles alone change; a window of 640x448 (WINDOW 2, WIDE OFF) has them in both looks. Not tried: a device. At sizes
+  near the double (2.05 times, say) the scanlines still come and go down the picture, as before.
 
 ## To do
 
