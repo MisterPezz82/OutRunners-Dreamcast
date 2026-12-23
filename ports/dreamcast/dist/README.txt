@@ -1,4 +1,4 @@
-OutRunners for Dreamcast - version 0.5.2
+OutRunners for Dreamcast - version 0.6.0
 ========================================
 
 A native Dreamcast port of the OutRunners arcade game, built on the C reconstruction of the game
@@ -45,8 +45,9 @@ The title screen has the PC version's menu (press Start):
                           see-through ghost car), FULL (all the stages in one race),
                           REVERSE (from a goal back to the start)
     OPTIONS               DIFFICULTY, TIME, SOUND (VOLUME, and MUSIC, EFFECTS and VOICE each on its
-                          own), SOUND TEST, STEERING (the stick's dead zone and sensitivity, the
-                          D-pad's steering speed, vibration, an input test), FPS, 2P MUSIC (in
+                          own; MUSIC BUTTON: what Y does), SOUND TEST, STEERING (the stick's dead
+                          zone and sensitivity, the D-pad's steering speed, vibration, tyre slip,
+                          an input test), FPS, 2P MUSIC (in
                           2 PLAYERS, player 1's radio alone or both), SCREEN (the picture's
                           place on a TV: HORIZONTAL and VERTICAL, 16 steps each way, CENTRE)
 In a race, Start pauses: CONTINUE, RESTART or QUIT GAME.
@@ -82,12 +83,14 @@ Controls (Dreamcast controller)
     L trigger             brake (analogue)
     A / B                 gear shift; in the menus A picks a line and B goes back
     Start                 start; picks a line in the menus; pauses a race
-    Y                     music: goes round the songs, then the radio station, then the first song
+    Y                     music: the car's song, the radio station, and back (or, with OPTIONS >
+                          SOUND > MUSIC BUTTON on ALL SONGS, round the songs and the station)
     D-pad up / down       previous / next music (every car can play all ten songs; the hidden
                           Jingle Bell is on the way round, between Last Wave and Magical Sound
                           Shower)
     A + B + X + Y + Start soft reset: ends the game and goes back to the title
-A vibration pack shakes when the cabinet's wheel motor would (a crash, off the road). The second
+A vibration pack shakes when the cabinet's wheel motor would (a crash, off the road), and lightly
+while the tyres slide (OPTIONS > STEERING > TYRE SLIP). The second
 controller has the same controls for the second player.
 
 Saving
@@ -122,8 +125,8 @@ fitting it in and keeping it at 60 frames a second:
   one drawing serves every colour.
 - The graphics and samples stay compressed on the disc and are read in small pieces while you play,
   in the background, so the race never waits for the disc.
-- The arcade's sound board (its own processor and sample chip) is still run, but its samples are
-  played by the Dreamcast's sound chip directly, not mixed in software.
+- The arcade sound board's program runs as ordinary code, with no processor to emulate, and the
+  Dreamcast's sound chip plays its samples directly.
 - A frame's work is budgeted in microseconds: what cannot be prepared in time waits a frame, far
   scenery first, and the player's car and the road never do.
 The emulators were the other half of the trouble. A build that ran perfectly in Flycast crashed,
@@ -136,6 +139,11 @@ Dreamcast, that is a bug worth reporting.
 
 Status
 ------
+Version 0.6.0: brought up to the PC version 2.0.5 (Sebastian Toyos, cheviman), whose arcade program is
+now completely decompiled, sound board included. Faster: in an emulator, the same one-player race takes
+about 40% less work a frame than 0.5.2. Loading takes about 2.5 seconds longer. FULL's and REVERSE's
+scenery fades at a change of stage; the first lap after QUIT GAME or RESTART starts at 0; OPTIONS >
+SOUND > MUSIC BUTTON and STEERING > TYRE SLIP are new, and saved to the VMU with 2P MUSIC.
 Version 0.5.2: the 240p picture sits 10 lines higher (it was low on CRTs), and OPTIONS > SCREEN
 moves it left, right, up or down to suit your TV; the setting is saved to the VMU with the others.
 Version 0.5.1: a sharp picture at 240p. With an RGB/SCART, S-Video or composite cable the picture

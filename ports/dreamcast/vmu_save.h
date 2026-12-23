@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 /* The console menus' own options, kept with them (main.c fills and reads them): volume, dead zone,
-   sensitivity, steering speed, vibration, FPS; the rest spare. dc_options_loaded: a VMU had them. */
+   sensitivity, steering speed, vibration, FPS, SOUND's, SCREEN's, MUSIC BUTTON, TYRE SLIP, 2P MUSIC (main.c); the rest spare. dc_options_loaded: a VMU had them. */
 #define DC_OPTIONS 16
 extern uint8_t dc_options[DC_OPTIONS];
 extern bool dc_options_loaded;

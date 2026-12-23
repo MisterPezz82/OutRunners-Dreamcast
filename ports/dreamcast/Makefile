@@ -60,7 +60,7 @@ CFLAGS += -DRT_BUILD_US=4000
 # drawlist.c's, not the software video's.
 # (Changing these needs a clean build: the game's own sources read ORUNNERS_CONSOLE.)
 CFLAGS += -DORUNNERS_CONSOLE -DORUNNERS_HANDHELD -DORUNNERS_TWO_PLAYERS -DORUNNERS_SYSTEM_EXIT -DORUNNERS_NO_NETWORK -DORUNNERS_GHOST_PACKED
-CFLAGS += -DS32_VIDEO_EXTRA_ELSEWHERE '-DORUNNERS_VERSION="0.6.0 DC"' -DORUNNERS_SCREEN_POSITION -I$(ROOT)/console -I$(ROOT)/src
+CFLAGS += -DS32_VIDEO_EXTRA_ELSEWHERE '-DORUNNERS_VERSION="0.6.0 DC"' -DORUNNERS_SCREEN_POSITION -DORUNNERS_NO_SPLASH -I$(ROOT)/console -I$(ROOT)/src
 
 # The game's own code and the menus: the memory counts more than the last of their speed (KOS's flags are -O3)
 SMALLER := -O2

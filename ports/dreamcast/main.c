@@ -134,6 +134,9 @@ static void options_to_save(void) {
     dc_options[9] = (uint8_t)(s->voice_volume + 1);
     dc_options[10] = (uint8_t)(s->screen_x + 17);    /* (OPTIONS > SCREEN: 1-33, 0 an older save without it) */
     dc_options[11] = (uint8_t)(s->screen_y + 17);
+    dc_options[12] = (uint8_t)s->all_songs;             /* (SOUND's MUSIC BUTTON) */
+    dc_options[13] = (uint8_t)(s->tyre_slip + 1);       /* (STEERING's TYRE SLIP: 1-101, 0 an older save) */
+    dc_options[14] = (uint8_t)s->both_radios;           /* (2P MUSIC) */
 }
 
 static void options_from_save(void) {
@@ -150,6 +153,9 @@ static void options_from_save(void) {
     if (dc_options[9] >= 1 && dc_options[9] <= 11) s->voice_volume = dc_options[9] - 1;
     if (dc_options[10] >= 1 && dc_options[10] <= 33) s->screen_x = dc_options[10] - 17;
     if (dc_options[11] >= 1 && dc_options[11] <= 33) s->screen_y = dc_options[11] - 17;
+    s->all_songs = dc_options[12] == 1;
+    if (dc_options[13] >= 1 && dc_options[13] <= 101) s->tyre_slip = (dc_options[13] - 1) / FORCE_STEP * FORCE_STEP;
+    s->both_radios = dc_options[14] == 1;
 }
 
 static void options_apply(void) {
@@ -165,14 +171,20 @@ static void options_apply(void) {
 }
 
 /* The cabinet's wheel motor (output port D, bit 4: a crash, off the road) on a vibration pack, as hard as
-   OPTIONS > STEERING's VIBRATION says: an effect sent again while the motor runs, stopped when it stops */
+   OPTIONS > STEERING's VIBRATION says: an effect sent again while the motor runs, stopped when it stops.
+   Under it, while player 1's tyres slide past their grip, a lighter shake (TYRE SLIP), held a few frames past
+   the slide's end as the PC version's is */
 static void rumble_frame(bool motor) {
     static bool running;
     static uint32_t frames;
-    const int percent = console_window_settings.vibration;
-    const bool on = motor && percent > 0;
+    static int slip, sent;
+    slip = dc_paused ? 0 : console_tyres_sliding(0) ? 8 : (slip > 0 ? slip - 1 : 0);
+    const bool hit = motor && console_window_settings.vibration > 0;
+    const int percent = hit ? console_window_settings.vibration : (slip > 0 ? console_window_settings.tyre_slip : 0);
+    const bool on = percent > 0;
     if (!on && !running) return;
-    if (on && running && ++frames % 20 != 0) return;
+    if (on && running && percent == sent && ++frames % 20 != 0) return;
+    sent = percent;
     maple_device_t *pack = maple_enum_type(0, MAPLE_FUNC_PURUPURU);
     if (!pack) { running = false; return; }
     purupuru_effect_t effect = { .raw = 0 };

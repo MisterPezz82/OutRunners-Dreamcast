@@ -200,6 +200,9 @@ bool console_presentation_frame(uint32_t pressed)
 	{
 		queue_sound(FIRST_SET);    /* (the game's sounds from set 0, as at power-on) */
 		clear_objects();
+#ifdef ORUNNERS_NO_SPLASH    /* (a port without the picture: the Dreamcast's, no black in its place) */
+		scene.skipped = true;
+#endif
 		if (scene.skipped)
 		{
 			scene.done = true;

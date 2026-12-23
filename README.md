@@ -14,8 +14,20 @@ Dreamcast port. Upstream's own README is kept at [docs/UPSTREAM_README.md](docs/
 
 ## Status
 
-**Version 0.5.2.** Download it from [Releases](https://github.com/MisterPezz82/OutRunners-Dreamcast/releases).
+**Version 0.6.0.** Download it from [Releases](https://github.com/MisterPezz82/OutRunners-Dreamcast/releases).
 Played on a Dreamcast with GDEMU during development.
+
+New in 0.6.0, brought up to the PC version 2.0.5 ([cheviman](https://github.com/cheviman/outrunners-port)), whose
+arcade program is now completely decompiled, sound board included:
+- **Faster.** The arcade's sound processor is no longer emulated: its program is native code now, and the
+  Dreamcast's sound chip plays the notes. In an emulator, the same one-player race takes about 40% less work a
+  frame than 0.5.2 (4.8 ms against 7.9). It loads about 2.5 seconds slower.
+- **FULL and REVERSE:** the scenery at a change of stage fades instead of cutting.
+- **The first lap after QUIT GAME or RESTART** starts at 0; it started some 10 seconds on.
+- **OPTIONS > SOUND > MUSIC BUTTON:** Y is the cabinet's radio button again (the song, the station, back to the
+  song). ALL SONGS is 0.5's way round every song and the station.
+- **OPTIONS > STEERING > TYRE SLIP:** a vibration pack shakes lightly while your tyres slide.
+- **Saved to the VMU:** MUSIC BUTTON, TYRE SLIP and 2P MUSIC, with the other options.
 
 New in 0.5.2: **the picture's place on a TV.** The 240p picture sits 10 lines higher (it was low on CRTs), and
 **OPTIONS > SCREEN** moves it left, right, up or down (16 steps each way, CENTRE to reset) to suit your TV; the
@@ -62,7 +74,7 @@ Known issues:
   speed. It happens more often in 2 PLAYERS, which also draws large scenery at half resolution.
 - **Ghost lines:** a VMU ghost can take a slightly rounder line than the original run through hard corners or
   crashes.
-- **Sound:** FM sound and sound LFOs aren't reproduced.
+- **Sound:** vibrato and tremolo are the Dreamcast sound chip's nearest, not exact.
 - **No NETWORK mode.**
 - **DreamPSU:** on a Dreamcast fitted with a DreamPSU replacement power supply, the music can be garbled or
   missing, voices and effects drop out, and forks can lead to the wrong stage. Reproduced on a PAL console: the
@@ -78,7 +90,7 @@ You need:
   compiler and [mkdcdisc](https://gitlab.com/simulant/mkdcdisc) 0.0.4 or later.
 
 Using the release package
-([Releases](https://github.com/MisterPezz82/OutRunners-Dreamcast/releases), `OutRunners-DC-0.5.2.zip`):
+([Releases](https://github.com/MisterPezz82/OutRunners-Dreamcast/releases), `OutRunners-DC-0.6.0.zip`):
 - **Windows:** drag `orunners.zip` onto `make_disc.bat`, or run it and choose the zip.
 - **Linux/WSL:** `./make_disc.sh /path/to/orunners.zip`
 
@@ -103,7 +115,7 @@ Press Start on the title screen:
 | **ARCADE** | The arcade game, one player, free play |
 | **2 PLAYERS** | Both players in one race, side by side. Shown when a second controller is plugged in. |
 | **& KNUCKLES** | CLASSIC (the arcade game with a little more time; a second player can join with Start), TIME ATTACK (no time limit, racing your fastest run as a see-through ghost car), FULL (all the stages in one race), REVERSE (from a goal back to the start) |
-| **OPTIONS** | DIFFICULTY, TIME, VOLUME, SOUND TEST, STEERING (the stick's dead zone and sensitivity, the D-pad's steering speed, vibration, an input test), FPS, 2P MUSIC (in 2 PLAYERS, player 1's radio alone or both), SCREEN (the picture's place on a TV) |
+| **OPTIONS** | DIFFICULTY, TIME, SCREEN (the picture's place on a TV), SOUND (VOLUME, MUSIC, EFFECTS, VOICE, MUSIC BUTTON), SOUND TEST, STEERING (the stick's dead zone and sensitivity, the D-pad's steering speed, vibration, tyre slip, an input test), FPS, 2P MUSIC (in 2 PLAYERS, player 1's radio alone or both) |
 
 In a race, Start pauses the game: CONTINUE, RESTART or QUIT GAME. DIFFICULTY sets the traffic and rivals, and
 TIME sets the seconds each stage gives you. If the arcade game is too hard to finish, turn TIME down too.
@@ -141,7 +153,7 @@ one from the VMU again.
 | L trigger (analogue) | Brake | |
 | A / B | Gear shift | A picks a line, B goes back |
 | Start | Start; pause a race | Pick a line |
-| Y | Music select | |
+| Y | The radio's MUSIC button (OPTIONS > SOUND > MUSIC BUTTON) | |
 | D-pad up / down | Previous / next music (every car can play all ten songs; the hidden Jingle Bell is on the way round, between Last Wave and Magical Sound Shower) | Move |
 | A + B + X + Y + Start | Soft reset: ends the game and goes back to the title | |
 
@@ -181,8 +193,8 @@ and keeping it at 60 frames a second:
   out as the scenery goes by; 16-colour ones share palettes, so one drawing serves every colour.
 - **The data streams.** The graphics and samples stay compressed on the disc and are read in small pieces in
   the background while you play, so the race never waits for the disc.
-- **The sound board still runs.** The arcade's sound board (its own processor and sample chip) is still run,
-  but its samples are played by the Dreamcast's sound chip directly, not mixed in software.
+- **The sound board is native.** The arcade sound board's program runs as ordinary code, with no processor to
+  emulate, and the Dreamcast's sound chip plays its samples directly.
 - **Every frame has a budget.** A frame's work is budgeted in microseconds. Whatever can't be prepared in time
   waits a frame, far scenery first; the player's car and the road never wait.
 
@@ -234,7 +246,7 @@ The slop got checked, though:
 - **Builds:** every change was built and reviewed.
 - **Emulator:** behaviour was checked in Flycast.
 - **Real hardware:** the console-only bugs (unaligned accesses, the video chip's timing, texture
-  interpolation) were found from videos of a real Dreamcast and fixed one by one. Each release is played on a real
+  interpolation) were found from videos of a real Dreamcast and fixed one by one. Test builds are played on a real
   Dreamcast with GDEMU.
 
 If you find a bug, it's probably the robots. Report it anyway.
