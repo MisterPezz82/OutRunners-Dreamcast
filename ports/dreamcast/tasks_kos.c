@@ -29,9 +29,9 @@ volatile uint32_t dc_task_stack_min_free[DC_MAX_TASKS];
 volatile uint32_t dc_stack_fault = 0;
 
 #ifndef DC_TASK_STACK_SIZE
-/* (measured over whole scripted races: at most about 8.7 KiB used; 128 KiB leaves 15 times that, and
-   the guard words below still catch an overflow) */
-#define DC_TASK_STACK_SIZE (128u * 1024u)
+/* (measured over whole scripted races: at most about 8.7 KiB used; 48 KiB leaves five times that, and
+   the guard words below still catch an overflow. It was 128 KiB) */
+#define DC_TASK_STACK_SIZE (48u * 1024u)
 #endif
 
 struct host_task {

@@ -1312,10 +1312,48 @@ typedef struct
 	uint32_t count;
 	size_t tail;         /* the members the last record has (the kind's member_count, or fewer: a partial record) */
 	uint8_t *records;    /* count records of the kind's host_size */
+	size_t next;         /* the run before it in its chain (run_chains), 0 none: its number and 1 */
 } view_run;
 
 static view_run *runs;
 static size_t run_count, run_room;
+/* the runs by their kind and piece: thousands of them, each looked for at every link to its records (looked for one by
+   one they took the Dreamcast ten seconds) */
+#define RUN_CHAINS 1024u
+static size_t run_chains[RUN_CHAINS];
+
+static size_t *run_chain(unsigned kind, const piece *holder)
+{
+	return &run_chains[(kind * 31u + (uint32_t)(holder - program.pieces)) % RUN_CHAINS];
+}
+
+/* Memory for what the loader makes and nothing lets go (the native records and the arrays of links, thousands of them,
+   most of a few bytes): cleared, out of blocks */
+#define KEPT_BLOCK 0x8000u
+static void *kept_memory(size_t size)
+{
+	static uint8_t *block;
+	static size_t room;
+	uint8_t *found;
+
+	size = (size + sizeof(void *) - 1u) & ~(sizeof(void *) - 1u);
+	if (size > KEPT_BLOCK / 4u)
+		return calloc(1, size);
+	if (size > room)
+	{
+		if (!(block = calloc(1, KEPT_BLOCK)))
+		{
+			room = 0;
+			return NULL;
+		}
+		room = KEPT_BLOCK;
+	}
+	found = block;
+	block += size;
+	room -= size;
+	return found;
+}
+
 static int views_failed;    /* no memory for a run (rom_view gives NULL; assets_load reports it) */
 
 /* How many of the kind's members, from the first, the piece holds at 'place' (bytes from its start) laid out as the
@@ -1647,7 +1685,7 @@ static int fill_record(const rom_record_kind *kind, const piece *holder, uint32_
 			/* (the links that follow the record: as many as the 32-bit values that follow each other there) */
 			while (at + count * 4 + 4 <= holder->size && holder->units[at + count * 4] == UNIT(4, 0))
 				count++;
-			if (!(links = malloc(count * sizeof(*links))))
+			if (!(links = kept_memory(count * sizeof(*links))))
 				return 0;
 			for (uint32_t element = 0; element < count; element++)
 				links[element] = link_target(word_at(holder, at + element * 4), member->kind);
@@ -1663,7 +1701,7 @@ static int fill_record(const rom_record_kind *kind, const piece *holder, uint32_
 			while (at + count * 4 + 4 <= holder->size && holder->units[at + count * 4] == UNIT(4, 0)
 			       && word_at(holder, at + count * 4) != 0)
 				count++;
-			if (!(links = malloc((count + 2) * sizeof(*links))))
+			if (!(links = kept_memory((count + 2) * sizeof(*links))))
 				return 0;
 			for (uint32_t element = 0; element < count; element++)
 				links[element] = link_target(word_at(holder, at + element * 4), member->kind);
@@ -1965,17 +2003,17 @@ const void *rom_view(unsigned kind, uint32_t address)
 	if (descriptor->closed)
 		return find(&program, address) ? closed_view(kind, &program.pieces[program.last],
 		                                             address - program.pieces[program.last].address) : NULL;
-	for (size_t index = 0; index < run_count; index++)
+	if (!find(&program, address))
+		return NULL;
+	holder = &program.pieces[program.last];
+	for (size_t number = *run_chain(kind, holder); number != 0; number = runs[number - 1].next)
 	{
-		const view_run *run = &runs[index];
+		const view_run *run = &runs[number - 1];
 
 		if (run->kind == kind && address >= run->first && address < run->first + run->count * descriptor->size
 		    && (address - run->first) % descriptor->size == 0)
 			return run->records + (address - run->first) / descriptor->size * descriptor->host_size;
 	}
-	if (!find(&program, address))
-		return NULL;
-	holder = &program.pieces[program.last];
 	place = address - holder->address;
 	members = record_members_at(descriptor, holder, place);
 	if (members == 0)
@@ -2010,7 +2048,7 @@ const void *rom_view(unsigned kind, uint32_t address)
 		runs = grown;
 		run_room = run_room ? run_room * 2 : 16;
 	}
-	if (!(records = calloc(count, descriptor->host_size)))
+	if (!(records = kept_memory(count * descriptor->host_size)))
 	{
 		views_failed = 1;
 		return NULL;
@@ -2022,6 +2060,8 @@ const void *rom_view(unsigned kind, uint32_t address)
 	runs[made].count = count;
 	runs[made].tail = tail;
 	runs[made].records = records;
+	runs[made].next = *run_chain(kind, holder);
+	*run_chain(kind, holder) = made + 1;
 	/* (the run is listed before its records are filled: a record whose link leads back into the run finds it) */
 	for (uint32_t index = 0; index < count; index++)
 		if (!fill_record(descriptor, holder, start + index * descriptor->size, records + index * descriptor->host_size,
@@ -2054,7 +2094,7 @@ static int read_links(const void **table, unsigned kind)
 		snprintf(assets_problem, ASSETS_PROBLEM_SIZE, "the assets have no links in the table at %06X", (unsigned)address);
 		return 0;
 	}
-	if (!(links = malloc(count * sizeof(*links))))
+	if (!(links = kept_memory(count * sizeof(*links))))
 	{
 		snprintf(assets_problem, ASSETS_PROBLEM_SIZE, "no memory for the assets");
 		return 0;
@@ -2364,6 +2404,7 @@ void assets_layout_done(void)
 	closed_streams = NULL;
 	runs = NULL;
 	links_made = NULL;
+	memset(run_chains, 0, sizeof(run_chains));
 	stream_count = stream_room = closed_count = closed_room = run_count = run_room = 0;
 }
 #endif
