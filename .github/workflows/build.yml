@@ -19,12 +19,9 @@
 # Author:      Sebastian Toyos
 name: build
 
+# (the Dreamcast port's repository: by hand alone. Upstream's own runs on main and on the tags v*, and makes a
+# release of its packages, which are not this repository's)
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 # The packages' names carry the release's version, the tag (outrunners-v2.0.2-windows-x64.zip), or "dev" on
