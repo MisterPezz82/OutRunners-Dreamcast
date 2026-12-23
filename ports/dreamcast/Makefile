@@ -41,6 +41,7 @@ AR := $(KOS_AR)
 CFLAGS := -std=gnu11 -Wall -Wextra -fno-strict-aliasing -ffunction-sections -fdata-sections
 CFLAGS += -I$(ROOT)/runtime/include -I$(ROOT)/src/sound
 CFLAGS += $(KOS_CFLAGS)
+CFLAGS += -include link_name.h $(EXTRA_CFLAGS)
 # Retain strict game arithmetic
 CFLAGS += -fno-fast-math
 # The sound: the sound program and its layer are the game's C; the sampler they play on is the AICA (aica_pcm.c in
