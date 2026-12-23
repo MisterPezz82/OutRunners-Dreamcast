@@ -1,0 +1,52 @@
+diff --git a/ports/headless/main.c b/ports/headless/main.c
+index 74ffd00..7818714 100644
+--- a/ports/headless/main.c
++++ b/ports/headless/main.c
+@@ -356,6 +356,18 @@ static void on_frame_done(void)
+ 		dump_state();
+ 	if (video_hashes)
+ 		fprintf(video_hashes, "%" PRIu64 " %016" PRIx64 "\n", program_frames() - 1, s32_video_frame_hash());
++#ifdef S32_RENDER_CENSUS
++	{
++		/* (a development aid: ORUNNERS_RENDER_CENSUS=FILE with --video-hashes, runtime/src/video.c) */
++		extern void s32_video_census_write(FILE *out, uint64_t frame);
++		static FILE *census;
++
++		if (!census && getenv("ORUNNERS_RENDER_CENSUS"))
++			census = fopen(getenv("ORUNNERS_RENDER_CENSUS"), "w");
++		if (census && video_hashes)
++			s32_video_census_write(census, program_frames() - 1);
++	}
++#endif
+ 	if (middle_hashes)
+ 		fprintf(middle_hashes, "%" PRIu64 " %016" PRIx64 " %016" PRIx64 "\n", program_frames() - 1, middle_hash(0),
+ 			middle_hash(1));
+@@ -737,6 +749,15 @@ int main(int argc, char **argv)
+ 		s32_video_init_graphics(assets_graphics());
+ #endif
+ 	s32_video_show_screens(screens == 1 ? 1 : 3);
++#ifdef DL_CHECK
++	/* (a development aid: the Dreamcast drawlist checked against this video, tools/dreamcast/drawlist_check.c) */
++	{
++		extern void dl_init(const s32_graphics *graphics);
++		extern void dl_install_check_hooks(void);
++		dl_init(assets_graphics());
++		dl_install_check_hooks();
++	}
++#endif
+ 	if (sound_hashes_path || sound_wav)
+ 	{
+ #ifdef ORUNNERS_SCAFFOLD
+@@ -764,6 +785,12 @@ int main(int argc, char **argv)
+ 	}
+ 	console_attach();
+ #endif
++	{
++		/* (a check of the Dreamcast port's setting: ORUNNERS_NO_FRAME_PROJECTION, no projection at a frame's end) */
++		extern bool world_project_at_frame_end;
++		if (getenv("ORUNNERS_NO_FRAME_PROJECTION"))
++			world_project_at_frame_end = false;
++	}
+ 	program_reset();
+ 	program_frame_done = on_frame_done;
+ 
