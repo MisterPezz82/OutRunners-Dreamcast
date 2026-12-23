@@ -21,6 +21,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <malloc.h>
+#include <unistd.h>
 
 #define MAX_TEX 1024
 #define TEX_RESERVE (64 * 1024)      /* texture memory left to KOS beside the pool */
@@ -1050,7 +1051,6 @@ void dc_pvr_frame_n(const dl_frame *const *frames, int count)
 #ifdef DC_HEAP_MARKS
 	{
 		/* (measurement: all the memory free, and the 2 PLAYERS parts held, with those borrowed) */
-		extern void *mm_sbrk(ptrdiff_t);
 		uint32_t held = 0;
 		for (int set = 0; set < 2; set++) for (int i = 0; i < PT_PARTS - PT_KEPT; i++) held += pt_more[set][i] != NULL;
 		if ((scene_no & 31u) == 0u) dc_pvr_stats[12] = (uint32_t)mallinfo().fordblks + (0x8d000000u - 65536u - (uint32_t)mm_sbrk(0));
