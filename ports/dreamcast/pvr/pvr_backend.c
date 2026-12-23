@@ -57,6 +57,7 @@ static uint8_t pt_kept[2][PT_KEPT][PT_PART] __attribute__((aligned(32)));
 static uint8_t *pt_more[2][PT_PARTS - PT_KEPT];
 static uint32_t pt_fill[2][PT_PARTS];        /* the bytes in each part */
 static int pt_at[2];                         /* the part being filled */
+static uint32_t pt_borrowed;                 /* (measurement: parts taken from the other set) */
 static bool pt_refused;                      /* (the heap had no part: not asked again for this picture) */
 static uint8_t *pt_part(int set, int part)
 {
@@ -295,6 +296,23 @@ static void pt_begin(int set, bool one_screen)
 			if (pt_more[set][part]) { free(pt_more[set][part]); pt_more[set][part] = NULL; }
 }
 
+/* The heap has no part left: one of the other set's, once that is sent (a wait of part of a frame, in the
+   busiest pictures of 2 PLAYERS only, instead of a picture with pieces missing) */
+static bool pt_from_other(int more)
+{
+	const int other = cur ^ 1;
+	sem_wait(&jobs_free);
+	for (int part = PT_PARTS - PT_KEPT - 1; part >= 0 && !pt_more[cur][more]; part--)
+		if (pt_more[other][part])
+		{
+			pt_more[cur][more] = pt_more[other][part];
+			pt_more[other][part] = NULL;
+			pt_borrowed++;
+		}
+	sem_signal(&jobs_free);
+	return pt_more[cur][more] != NULL;
+}
+
 static void *reserve_pt(size_t bytes)
 {
 	int part = pt_at[cur];
@@ -303,7 +321,7 @@ static void *reserve_pt(size_t bytes)
 		if (part + 1 == PT_PARTS || pt_refused) { overflows++; return NULL; }
 		part++;
 		if (part >= PT_KEPT && !pt_more[cur][part - PT_KEPT] &&
-			!(pt_more[cur][part - PT_KEPT] = memalign(32, PT_PART)))
+			!(pt_more[cur][part - PT_KEPT] = memalign(32, PT_PART)) && !pt_from_other(part - PT_KEPT))
 		{
 			pt_refused = true;
 			overflows++;
@@ -1029,6 +1047,16 @@ void dc_pvr_frame_n(const dl_frame *const *frames, int count)
 	dc_pvr_stats[5] = stats.texture_memory_failures;
 	dc_pvr_stats[6] = overflows;
 	dc_pvr_stats[7] = va_free_bytes();
+#ifdef DC_HEAP_MARKS
+	{
+		/* (measurement: all the memory free, and the 2 PLAYERS parts held, with those borrowed) */
+		extern void *mm_sbrk(ptrdiff_t);
+		uint32_t held = 0;
+		for (int set = 0; set < 2; set++) for (int i = 0; i < PT_PARTS - PT_KEPT; i++) held += pt_more[set][i] != NULL;
+		if ((scene_no & 31u) == 0u) dc_pvr_stats[12] = (uint32_t)mallinfo().fordblks + (0x8d000000u - 65536u - (uint32_t)mm_sbrk(0));
+		dc_pvr_stats[4] = held | pt_borrowed << 8;
+	}
+#endif
 	/* (phases 0-3 as the worst of the last 64 scenes, so short spikes show in the capture) */
 	static uint32_t phase_max[4];
 	if ((scene_no & 63u) == 0u) { for (int i = 0; i < 4; i++) { dc_pvr_stats[8 + i] = phase_max[i]; phase_max[i] = 0; } }
