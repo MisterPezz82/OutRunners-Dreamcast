@@ -58,6 +58,10 @@ static uint8_t *pt_more[2][PT_PARTS - PT_KEPT];
 static uint32_t pt_fill[2][PT_PARTS];        /* the bytes in each part */
 static int pt_at[2];                         /* the part being filled */
 static bool pt_refused;                      /* (the heap had no part: not asked again for this picture) */
+static uint8_t *pt_part(int set, int part)
+{
+	return part < PT_KEPT ? pt_kept[set][part] : pt_more[set][part - PT_KEPT];
+}
 static uint8_t list_tr[2][TR_BYTES] __attribute__((aligned(32)));
 static size_t used_op, used_pt, used_tr;    /* (of the set being recorded) */
 static int cur;                              /* the set being recorded */
@@ -278,11 +282,6 @@ static void t_write(int t, int x, int y, int w, int h, const uint16_t *src, int 
 		memcpy(d + (size_t)k * w, src + (size_t)k * stride, (size_t)w * 2);
 	j->recs[j->stage_count++] = (stage_rec){ first, (uint32_t)j->stage_used, tex[t].w, (uint16_t)w, (uint16_t)h };
 	j->stage_used += bytes;
-}
-
-static uint8_t *pt_part(int set, int part)
-{
-	return part < PT_KEPT ? pt_kept[set][part] : pt_more[set][part - PT_KEPT];
 }
 
 /* The set about to be recorded, empty; one player's lets go of the parts 2 PLAYERS took */
