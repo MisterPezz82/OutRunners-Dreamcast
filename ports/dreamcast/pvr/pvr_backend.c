@@ -45,11 +45,19 @@ static struct
    submit thread sends the other */
 #define OP_BYTES (16 * 1024)
 /* (2 PLAYERS with the tile planes drawn cell by cell, two screens' planes, strips and sprites: about 1,700
-   quads of 160 bytes; 192 KiB held 1,228 and the rest, the overlay and the last planes, were not drawn) */
-#define PT_BYTES (320 * 1024)
+   quads of 160 bytes; 192 KiB held 1,228 and the rest, the overlay and the last planes, were not drawn.
+   One player's reach 107 KiB: so the list is in parts of 16 KiB, those one player needs always here, the rest
+   taken from the heap when a picture first needs them and given back after 2 PLAYERS) */
+#define PT_PART (16 * 1024)
+#define PT_KEPT 8
+#define PT_PARTS 20
 #define TR_BYTES (32 * 1024)
 static uint8_t list_op[2][OP_BYTES] __attribute__((aligned(32)));
-static uint8_t list_pt[2][PT_BYTES] __attribute__((aligned(32)));
+static uint8_t pt_kept[2][PT_KEPT][PT_PART] __attribute__((aligned(32)));
+static uint8_t *pt_more[2][PT_PARTS - PT_KEPT];
+static uint32_t pt_fill[2][PT_PARTS];        /* the bytes in each part */
+static int pt_at[2];                         /* the part being filled */
+static bool pt_refused;                      /* (the heap had no part: not asked again for this picture) */
 static uint8_t list_tr[2][TR_BYTES] __attribute__((aligned(32)));
 static size_t used_op, used_pt, used_tr;    /* (of the set being recorded) */
 static int cur;                              /* the set being recorded */
@@ -210,7 +218,7 @@ static void *submit_main(void *arg)
 #ifdef DC_HEAP_MARKS
 		{ extern volatile uint32_t dc_heap_marks[16]; if (j->used_pt > dc_heap_marks[7]) dc_heap_marks[7] = j->used_pt; }
 #endif
-		if (j->used_pt) pvr_prim(list_pt[n], j->used_pt);
+		for (int part = 0; part < PT_PARTS && pt_fill[n][part]; part++) pvr_prim(pt_part(n, part), pt_fill[n][part]);
 		pvr_list_finish();
 		pvr_list_begin(PVR_LIST_TR_POLY);
 		if (j->used_tr) pvr_prim(list_tr[n], j->used_tr);
@@ -272,6 +280,44 @@ static void t_write(int t, int x, int y, int w, int h, const uint16_t *src, int 
 	j->stage_used += bytes;
 }
 
+static uint8_t *pt_part(int set, int part)
+{
+	return part < PT_KEPT ? pt_kept[set][part] : pt_more[set][part - PT_KEPT];
+}
+
+/* The set about to be recorded, empty; one player's lets go of the parts 2 PLAYERS took */
+static void pt_begin(int set, bool one_screen)
+{
+	memset(pt_fill[set], 0, sizeof(pt_fill[set]));
+	pt_at[set] = 0;
+	pt_refused = false;
+	if (one_screen)
+		for (int part = 0; part < PT_PARTS - PT_KEPT; part++)
+			if (pt_more[set][part]) { free(pt_more[set][part]); pt_more[set][part] = NULL; }
+}
+
+static void *reserve_pt(size_t bytes)
+{
+	int part = pt_at[cur];
+	if (pt_fill[cur][part] + bytes > PT_PART)
+	{
+		if (part + 1 == PT_PARTS || pt_refused) { overflows++; return NULL; }
+		part++;
+		if (part >= PT_KEPT && !pt_more[cur][part - PT_KEPT] &&
+			!(pt_more[cur][part - PT_KEPT] = memalign(32, PT_PART)))
+		{
+			pt_refused = true;
+			overflows++;
+			return NULL;
+		}
+		pt_at[cur] = part;
+	}
+	void *p = pt_part(cur, part) + pt_fill[cur][part];
+	pt_fill[cur][part] += (uint32_t)bytes;
+	used_pt += bytes;
+	return p;
+}
+
 static void *reserve(uint8_t *list, size_t *used, size_t size, size_t bytes)
 {
 	if (*used + bytes > size) { overflows++; return NULL; }
@@ -307,7 +353,7 @@ static void put_quad(pvr_vertex_t *v, float x0, float y0, float x1, float y1, fl
 static void q_textured(int t, bool wrap, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
 	float z, uint32_t mod, uint32_t add)
 {
-	uint8_t *p = reserve(list_pt[cur], &used_pt, PT_BYTES, sizeof(pvr_poly_hdr_t) + 4 * sizeof(pvr_vertex_t));
+	uint8_t *p = reserve_pt(sizeof(pvr_poly_hdr_t) + 4 * sizeof(pvr_vertex_t));
 	if (!p) return;
 	const int which = wrap ? 0 : 1;
 	if (!(tex[t].compiled & (1 << which)))
@@ -388,7 +434,7 @@ static void pal_set(int bank, const uint16_t colours[16])
 static void q_pal(int t, int bank, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1,
 	float z, uint32_t mod, uint32_t add)
 {
-	uint8_t *p = reserve(list_pt[cur], &used_pt, PT_BYTES, sizeof(pvr_poly_hdr_t) + 4 * sizeof(pvr_vertex_t));
+	uint8_t *p = reserve_pt(sizeof(pvr_poly_hdr_t) + 4 * sizeof(pvr_vertex_t));
 	if (!p) return;
 	if (!(tex[t].compiled & 8))
 	{
@@ -548,7 +594,7 @@ static void font_init(void)
 
 static void overlay_text(float x, float y, const char *str)
 {
-	uint8_t *p = reserve(list_pt[cur], &used_pt, PT_BYTES, sizeof(pvr_poly_hdr_t));
+	uint8_t *p = reserve_pt(sizeof(pvr_poly_hdr_t));
 	if (!p) return;
 	memcpy(p, &font_hdr, sizeof(font_hdr));
 	const float gw = GLYPH_W / 2, gh = GLYPH_H / 2;
@@ -557,7 +603,7 @@ static void overlay_text(float x, float y, const char *str)
 		const char *g = strchr(glyphs, *str);
 		if (!g) continue;
 		const float u0 = (float)(g - glyphs) * gw / (float)FONT_TW, u1 = u0 + gw / (float)FONT_TW;
-		pvr_vertex_t *v = reserve(list_pt[cur], &used_pt, PT_BYTES, 4 * sizeof(pvr_vertex_t));
+		pvr_vertex_t *v = reserve_pt(4 * sizeof(pvr_vertex_t));
 		if (!v) return;
 		put_quad(v, x, y, x + gw, y + gh, u0, 0.0f, u1, gh / (float)FONT_TH, 1000000.0f, 0xffffffffu, 0);
 	}
@@ -685,8 +731,9 @@ static int depth_cmp(const void *a, const void *b)
 }
 static void compact_depths(void)
 {
-	uint8_t *lists[3] = { list_op[cur], list_pt[cur], list_tr[cur] };
-	const size_t used[3] = { used_op, used_pt, used_tr };
+	uint8_t *lists[2 + PT_PARTS] = { list_op[cur], list_tr[cur] };
+	size_t used[2 + PT_PARTS] = { used_op, used_tr };
+	for (int part = 0; part < PT_PARTS; part++) { lists[2 + part] = pt_part(cur, part); used[2 + part] = pt_fill[cur][part]; }
 	if (depth_lut[0] == 0.0f)
 	{
 		float v = 1.0f;
@@ -695,7 +742,7 @@ static void compact_depths(void)
 	/* the depths in use: each strip's last vertex has its quad's */
 	int n = 0;
 	float last = -1.0f;
-	for (int l = 0; l < 3; l++)
+	for (int l = 0; l < 2 + PT_PARTS; l++)
 		for (size_t o = 0; o + 32 <= used[l]; o += 32)
 		{
 			const pvr_vertex_t *v = (const pvr_vertex_t *)(lists[l] + o);
@@ -707,7 +754,7 @@ static void compact_depths(void)
 	qsort(depth_seen, (size_t)n, sizeof(float), depth_cmp);
 	int u = 1;
 	for (int i = 1; i < n; i++) if (depth_seen[i] != depth_seen[u - 1]) depth_seen[u++] = depth_seen[i];
-	for (int l = 0; l < 3; l++)
+	for (int l = 0; l < 2 + PT_PARTS; l++)
 		for (size_t o = 0; o + 32 <= used[l]; o += 32)
 		{
 			pvr_vertex_t *v = (pvr_vertex_t *)(lists[l] + o);
@@ -786,6 +833,7 @@ void dc_pvr_frame_n(const dl_frame *const *frames, int count)
 	prepare_acc += (uint32_t)(tp - t0);
 	writes_direct = safe;
 	used_op = used_pt = used_tr = 0;
+	pt_begin(cur, count == 1);
 	/* Sprite builds get the frame's spare time, found by feedback: a frame that had to wait for its list
 	   set (t0 to t1: the game is ahead of the display) had time to spare, and the next may build for
 	   longer; a frame that did not wait is late, and builds give way so the game keeps its 60 frames a
