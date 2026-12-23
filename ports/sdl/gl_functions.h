@@ -48,6 +48,7 @@ typedef char GLchar;
 #define GL_FLOAT                         0x1406
 #define GL_RGBA                          0x1908
 #define GL_VERSION                       0x1F02
+#define GL_EXTENSIONS                    0x1F03
 #define GL_TEXTURE_2D                    0x0DE1
 #define GL_UNPACK_ROW_LENGTH             0x0CF2
 #define GL_UNPACK_ALIGNMENT              0x0CF5

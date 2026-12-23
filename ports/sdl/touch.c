@@ -2,9 +2,9 @@
  *    Name:        touch.c
  *    Description: the touch screen's controls (Android): the wheel, GAS, BRAKE, the gears, the radio and START
  *                 drawn over the picture, and the controls and actions the fingers on them hold
- *    Version:     0.1.0
+ *    Version:     0.1.1
  *    Created:     30-10-2026
- *    Modified:    30-10-2026
+ *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -426,6 +426,7 @@ void touch_event(const SDL_Event *event)
 			if ((slot = finger_slot(event->tfinger.fingerID, false)) >= 0)
 				finger_moved(slot, event->tfinger.x * screen_width, event->tfinger.y * screen_height);
 			break;
+		case SDL_EVENT_FINGER_CANCELED:    /* (the system took the touch: the notifications pulled down, a call) */
 		case SDL_EVENT_FINGER_UP:
 			if ((slot = finger_slot(event->tfinger.fingerID, false)) < 0)
 				break;

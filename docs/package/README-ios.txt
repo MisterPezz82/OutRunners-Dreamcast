@@ -47,7 +47,8 @@ Playing
 -------
 The console version, WIDE to the screen's shape (between the sides the notch or the Dynamic Island takes),
 with touch controls (the wheel under your left thumb, GAS and BRAKE on the right, START at the top right),
-or a game controller (MFi, Xbox, PlayStation, Switch Pro): they hide when a controller is used. NETWORK
+or a game controller (MFi, Xbox, PlayStation, Switch Pro): they hide when a controller is used.
+OPTIONS > CONTROLS gives each action another of the controller's buttons. NETWORK
 races up to four devices on the same local network (computers, phones and Switches alike): the first time,
 iOS asks whether the game may use the local network. Going to the home screen pauses a race; swipe up from
 the bottom (twice: the first swipe only shows the bar) to leave the game. The game keeps its settings, its

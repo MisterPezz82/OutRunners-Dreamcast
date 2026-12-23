@@ -53,9 +53,13 @@ typedef struct
 	bool classic_start;     /* CLASSIC: its seconds more given at the start (console_classic_time) */
 	bool side_map_wanted;   /* the port has room for the route map beside the race (console_side_map_wanted) */
 	uint8_t quit_seats;     /* the pause's QUIT GAME: the seats (bit 0 the left) still to go back to the title */
+	uint8_t demo_seats;     /* the race records cleared (network.c): the seats whose demo race, if one runs, ends */
 } console_state;
 
 extern console_state console;
+
+/* The current screen black from this frame on, for a scene that fades in from black over one still shown (console.c) */
+void console_black_screen(void);
 
 /* The game's variables the decompilation keeps in the host's memory (struct world: player_count, link_off,
    link_failed, car_numbers, send_video_registers, wheel_motor) the console sets in both places, world->X =
@@ -174,6 +178,7 @@ bool console_network_joining(void);
 bool console_network_searching(void);
 bool console_network_hosting(void);
 bool console_network_linked(void);      /* (the link set up for the room's races) */
+void console_network_cars_started(void);    /* (the race's cars made, each of its record's model) */
 
 /* JOIN's list of rooms: how many, and a line for each (its host's name, its devices, CODE where it asks for one);
    full ones unjoinable */

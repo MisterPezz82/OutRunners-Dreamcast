@@ -2,9 +2,9 @@
  *    Name:        main.c
  *    Description: the game in a window: SDL2 shows its screens, plays its sound, reads the controls and
  *                 keeps the pace, around the same game and board the headless runs check
- *    Version:     0.1.10
+ *    Version:     0.1.13
  *    Created:     21-10-2026
- *    Modified:    21-12-2026
+ *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -56,6 +56,8 @@
  *    them all to the video, as where it cannot, --cpu-layers the layers, --cpu-sprites the sprites; --gpu-check
  *    has both draw them and compares the GPU's frames, read back, with the video's, pixel for pixel, in
  *    outrunners.log.
+ *    A game device whose GPU does not keep the frames at 60 a second goes to --cpu-mixer's by itself, once a run,
+ *    where its processor is quicker at it (watch_pace); outrunners.log says so.
  *
  *    Controls (the cabinet's player 1; player 2 on the second game controller):
  *      left, right arrows             the wheel (it comes back to the centre when let go)
@@ -214,6 +216,9 @@ static uint64_t next_frame;           /* performance counter value the next fram
 static bool vsync_on;                 /* the renderer shows each frame at the screen's refresh (apply_vsync) */
 static int screen_paced;              /* VSYNC on a screen at 60 Hz or a multiple of it: the refreshes a frame stays,
                                          whose pace the game takes; 0: the clock paces the frames (wait_for_frame) */
+static int64_t refreshes_owed;      /* screen_paced: the time the frames late for their refresh took from the game,
+                                       in the performance counter's ticks (wait_for_frame) */
+static bool refresh_not_waited;     /* screen_paced: this frame left out, the next one's work at once */
 static char eeprom_path[1024];
 static char backup_ram_path[1024];
 static uint8_t backup_ram_saved[BACKUP_RAM_SIZE];    /* as the board's memory had it when it was saved or loaded */
@@ -454,7 +459,7 @@ static void picture_size(int *width, int *height)
 
 #if defined(ORUNNERS_CONSOLE) && ((defined(ORUNNERS_SCREEN_WIDE) && (defined(__ANDROID__) || defined(SDL_PLATFORM_IOS))) \
 	|| defined(ORUNNERS_TOUCH_TEST))
-/* WIDE as the screen's shape asks, the window the whole screen: Android's (OPTIONS has no VIDEO there), and the
+/* WIDE as the screen's shape asks, the window the whole screen: Android's (its VIDEO has no WIDE), and the
    touch controls' check on a computer, whose window is the phone's screen. The screen can change its shape
    mid-game, a Fold opened or closed (Sebas): WIDE is chosen again then, the picture's new width from the next
    frame (on_controls_update sees it) */
@@ -578,8 +583,32 @@ static int scaled_times;
 static SDL_Texture *crt_overlay;
 static int crt_width, crt_height, crt_rows, crt_soft;
 
-/* For each pixel of the shown picture: its game row's scanline (bright in the middle, dark at the edges),
-   the column's phosphor (red, green, blue in turn), and the vignette toward the edges */
+/* How bright a line of a picture of 'height' lines is, its game row's scanline: 1 in the row's middle, less toward its
+   edges. By its place among the row's lines, not by where it falls between the row's edges: at a size that is no whole
+   number of times the game's (720 or 1080 lines, a window of any size) that place drifts from row to row, and with it
+   the scanlines came and went down the picture. A row of two lines (640x448: an Anbernic, an R36S, a Switch's 2
+   PLAYERS) has them as far from its middle, as dark as each other, and no scanline showed: the first keeps all its
+   light and the second gives up what both did. Under two lines a row there is no room for a scanline: none */
+static double scanline(int y, int height, int rows)
+{
+	const int row = (int)((2 * (int64_t)y + 1) * rows / (2 * (int64_t)height));
+	int first = y, end = y + 1;
+	double middle;
+
+	if (height < 2 * rows)
+		return 1.0;
+	while (first > 0 && (2 * (int64_t)first - 1) * rows / (2 * (int64_t)height) == row)
+		first--;
+	while (end < height && (2 * (int64_t)end + 1) * rows / (2 * (int64_t)height) == row)
+		end++;
+	middle = sin(3.14159265358979 * (y - first + 0.5) / (end - first));
+	if (end - first > 2)
+		return middle;
+	return y == first ? 1.0 : 2.0 * middle - 1.0;
+}
+
+/* For each pixel of the shown picture: its game row's scanline, the column's phosphor (red, green, blue in turn), and
+   the vignette toward the edges */
 static void make_crt_overlay(int width, int height, int rows, int soft)
 {
 	const struct crt_look *const look = &crt_looks[soft];
@@ -599,8 +628,7 @@ static void make_crt_overlay(int width, int height, int rows, int soft)
 		return;
 	for (int y = 0; y < height; y++)
 	{
-		const double row = (y + 0.5) * rows / height;
-		const double scan = 1.0 - look->scanline_dark * (1.0 - sin(3.14159265358979 * (row - floor(row))));
+		const double scan = 1.0 - look->scanline_dark * (1.0 - scanline(y, height, rows));
 		const double dy = (2.0 * y / height - 1.0);
 
 		for (int x = 0; x < width; x++)
@@ -789,6 +817,8 @@ static void apply_vsync(void)
 	}
 	vsync_on = SDL_SetRenderVSync(renderer, wanted) && wanted != 0;
 	screen_paced = vsync_on ? paced : 0;
+	refreshes_owed = 0;
+	refresh_not_waited = false;
 	if (audio && !screen_paced)
 		SDL_SetAudioStreamFrequencyRatio(audio, 1.0f);
 	if (vsync_on)
@@ -804,12 +834,25 @@ static uint64_t first_frame_done;   /* the performance counter at the end of the
 
 /* A frame a whole frame's time behind the game's pace (a screen a little slower than 60 a second, 59.94 Hz,
    or the machine busy) is not shown, so that it does not wait for the screen's refresh: the game, and its
-   sound, keep their 60 a second, a frame left out now and then */
+   sound, keep their 60 a second, a frame left out now and then. Where the screen paces the game, a frame that
+   missed its refresh stayed two: the next one is left out for it, never two in a row (issue 86: a Raspberry Pi 4
+   with CRT, a few late each second, ran the whole game at 55 to 58) */
 static bool frame_behind(void)
 {
-	const bool behind = vsync_on && !screen_paced
-		&& SDL_GetPerformanceCounter() > next_frame + SDL_GetPerformanceFrequency() / S32_FRAME_RATE;
+	static bool last;
+	const int64_t frame_time = (int64_t)(SDL_GetPerformanceFrequency() / S32_FRAME_RATE);
+	bool behind = false;
 
+	if (vsync_on && screen_paced)
+	{
+		behind = !last && refreshes_owed >= frame_time * 3 / 4;
+		if (behind)
+			refreshes_owed -= frame_time;
+		refresh_not_waited = behind;
+	}
+	else if (vsync_on)
+		behind = SDL_GetPerformanceCounter() > next_frame + (uint64_t)frame_time;
+	last = behind;
 	frames_left_out += behind ? 1u : 0u;
 	return behind;
 }
@@ -877,6 +920,11 @@ static void present(SDL_Rect source)
 	}
 	console_side_map_wanted(map_room_there);    /* (and between them the route map, from the game's next frame) */
 #endif
+#ifdef ORUNNERS_CONSOLE
+	count_fps();
+#endif
+	if (frame_behind())
+		return;    /* (not shown: nor drawn, CRT's the GPU's longest work) */
 	SDL_SetTextureScaleMode(texture, kind == 2 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 	SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);    /* (the bars black: draw_fps leaves its letters' yellow, issue 69) */
 	SDL_RenderClear(renderer);
@@ -956,11 +1004,9 @@ static void present(SDL_Rect source)
 	}
 #endif
 #ifdef ORUNNERS_CONSOLE
-	count_fps();
 	draw_fps(&shown[0]);
 #endif
-	if (!frame_behind())
-		SDL_RenderPresent(renderer);
+	SDL_RenderPresent(renderer);
 }
 
 #ifdef ORUNNERS_CONSOLE
@@ -1115,10 +1161,11 @@ static void draw_prompt(uint32_t *into, const prompt *icon, int x, int y)
 
 /* The player's game controller's buttons as its own: PlayStation's symbols for a DualShock or a DualSense (SDL's
    type of it), else the letters; with no controller, RecompLauncher's RECOMPLAUNCHER_PAD ("playstation" or
-   "xbox", the player's) says which. A device's are its own buttons, the letters */
+   "xbox", the player's) says which. A handheld's and the Switch's are its own buttons, the letters; a phone's, the
+   controller's it has (ORUNNERS_TOUCH) */
 static bool playstation_buttons(int player)
 {
-#ifndef ORUNNERS_HANDHELD
+#if !defined(ORUNNERS_HANDHELD) || defined(ORUNNERS_TOUCH)
 	const char *pad = SDL_getenv("RECOMPLAUNCHER_PAD");
 
 	if (player >= 0 && player < PLAYERS && controllers[player])
@@ -1185,16 +1232,53 @@ static const uint32_t *controls_only(void)
 }
 #endif
 
+#ifdef ORUNNERS_HANDHELD
+/* The sprite buffers where the frames go from the GPU to the CPU or back (watch_pace): the sprites of a frame are
+   drawn before it, into one of two buffers, and each side has buffers of its own. The other side's are drawn as well
+   (sprites_on_both) until both of its buffers hold what this one's do, each erased and drawn there since: the frame
+   that changes sides is the same in every pixel */
+static bool sprites_on_both;
+static s32_mix_place sprites_place = S32_MIX_HERE;    /* (where the sprites sent now are drawn) */
+static bool cpu_sprites_whole[2] = { true, true }, gpu_sprites_whole[2] = { true, true };
+
+/* The board's sprites (s32_board.sprites_due): the buffer shown erased, and then the list drawn into it, the other
+   one shown (s32_video_sprites) */
+static void on_sprites_due(bool erase, bool draw)
+{
+	static int shown;
+
+	if (erase)
+	{
+		cpu_sprites_whole[shown] = true;    /* (the video erases its own always) */
+		gpu_sprites_whole[shown] = sprites_place != S32_MIX_HERE;
+	}
+	if (draw)
+	{
+		if (sprites_place == S32_MIX_ELSEWHERE)
+			cpu_sprites_whole[shown] = false;
+		else if (sprites_place == S32_MIX_HERE)
+			gpu_sprites_whole[shown] = false;
+		shown ^= 1;
+	}
+	s32_video_sprites(erase, draw);
+}
+#endif
+
 /* Where the frame about to be drawn is mixed: on the GPU, but for the frames' hashes, which are the video's */
 static void choose_mix_place(void)
 {
 	const bool here = !gpu_mixer || video_hashes;
-
 	const s32_mix_place place = here ? S32_MIX_HERE : (gpu_check ? S32_MIX_BOTH : S32_MIX_ELSEWHERE);
+	s32_mix_place sprites = gpu_sprites ? place : S32_MIX_HERE;
 
+#ifdef ORUNNERS_HANDHELD
+	if (sprites_on_both)
+		sprites = S32_MIX_BOTH;
+	sprites_place = sprites;
+#endif
 	s32_video_mix_place(place);
 	s32_video_layers_elsewhere(gpu_layers);
-	s32_video_sprites_place(gpu_sprites ? place : S32_MIX_HERE);
+	s32_video_sprites_place(sprites);
 }
 
 /* --gpu-check: the frame the GPU mixed into 'place', read back, against the video's */
@@ -1456,6 +1540,19 @@ static uint32_t frames_skipped;    /* the frames not drawn, behind the game's pa
 #endif
 #endif
 
+#ifdef ORUNNERS_PACE_TEST
+/* watch_pace's check on a computer: SLOW_CPU, the milliseconds a frame the CPU mixes takes at least (SLOW_GPU,
+   in gl_mixer.c, the times the GPU mixes each) */
+static void test_cpu_load(uint64_t start)
+{
+	const char *const asked = SDL_getenv("SLOW_CPU");
+	const uint64_t least = asked ? SDL_strtoul(asked, NULL, 10) * SDL_GetPerformanceFrequency() / 1000 : 0;
+
+	while (!gpu_mixer && SDL_GetPerformanceCounter() - start < least)
+		;
+}
+#endif
+
 static void on_frame_shown(void)
 {
 	/* the video draws the screens the window shows alone (both where the frames' hashes are written, or the
@@ -1484,6 +1581,9 @@ static void on_frame_shown(void)
 
 	choose_mix_place();
 	s32_video_draw_frame();
+#ifdef ORUNNERS_PACE_TEST
+	test_cpu_load(start);
+#endif
 	drawn = SDL_GetPerformanceCounter();
 	show_screens();
 	pace_video += drawn - start;
@@ -1660,8 +1760,8 @@ static void load_window_settings(void)
 }
 
 #ifdef ORUNNERS_HANDHELD
-/* A game device's picture, fixed whatever outrunners.ini says (OPTIONS has no VIDEO there, console/menu.c):
-   the whole screen and smooth pixels; WIDE where the screen is wide (ORUNNERS_SCREEN_WIDE: the Switch's 16:9;
+/* A game device's picture, fixed whatever outrunners.ini says, but for its pixels (OPTIONS > VIDEO has PIXELS alone
+   there, console/menu.c: issue 87): the whole screen; WIDE where the screen is wide (ORUNNERS_SCREEN_WIDE: the Switch's 16:9;
    a phone's by its screen's shape, wide_for_screen, as the screen is now: a Fold's opened or closed), else the
    game's 4:3 picture as large as it fits (a handheld's 640 x 480); 2 PLAYERS side by side */
 static void fix_window_settings(void)
@@ -1687,7 +1787,6 @@ static void fix_window_settings(void)
 #else
 	console_window_settings.wide = WIDE_OFF;
 #endif
-	console_window_settings.pixels = PIXELS_SMOOTH;
 	console_window_settings.vertical = false;
 }
 #endif
@@ -1949,8 +2048,8 @@ static void read_events(void)
 #ifdef ORUNNERS_CONSOLE
 				if (console_controls_waiting() >= 0)
 				{
-					/* CONTROLS waits for a key: this one (Escape leaves the control as it was) */
-					if (event.key.key != SDLK_ESCAPE)
+					/* CONTROLS waits for a key: this one (Escape, or Android's back, leaves the control as it was) */
+					if (event.key.key != SDLK_ESCAPE && event.key.scancode != SDL_SCANCODE_AC_BACK)
 						controls_bind_key(console_controls_player(), console_controls_waiting(),
 							event.key.scancode);
 					console_controls_bound();
@@ -1981,6 +2080,16 @@ static void read_events(void)
 				if (event.key.key == SDLK_F3)
 					toggle_smooth();
 				break;
+#if defined(ORUNNERS_CONSOLE) && defined(ORUNNERS_TOUCH)
+			case SDL_EVENT_FINGER_DOWN:
+				/* ... or a finger, which leaves the control as it was: a phone may have neither key nor button */
+				if (console_controls_waiting() >= 0)
+				{
+					console_controls_bound();
+					actions_taken = true;
+				}
+				break;
+#endif
 #ifdef ORUNNERS_CONSOLE
 			case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
 				/* ... or a button of the game controller plugged in for that player */
@@ -2526,21 +2635,35 @@ static void wait_for_frame(void)
 	const uint64_t frequency = SDL_GetPerformanceFrequency();
 	uint64_t now = SDL_GetPerformanceCounter();
 
+	/* the screen paces the frames, and this one was left out for one that missed its refresh (frame_behind): the
+	   next at once, for the refresh this one would have had */
+	if (screen_paced && refresh_not_waited)
+	{
+		refresh_not_waited = false;
+		return;
+	}
 	/* the screen paces the frames (apply_vsync): its refresh held this one at SDL_RenderPresent. Not when the
 	   frame came in less than half its time (the swap chain filling up, a window the system does not show): the
 	   clock waits for it then */
 	if (screen_paced && now - next_frame >= frequency / (S32_FRAME_RATE * 2))
 	{
-		/* a frame that missed its refresh waits for the next one, half the pace: a machine that misses them
-		   (8 of the last 120 frames) gets the clock's pace back, its late frames left out (frame_behind) */
+		/* a frame that missed its refresh waits for the next one, half the pace: the time it took is owed to the
+		   game (frame_behind; not a stop of a quarter of a second, a window moved), and a machine that misses them
+		   (8 of the last 120 frames) gets the clock's pace back, its late frames left out */
 		static uint32_t frames, late;
+		const uint64_t taken = now - next_frame;
 
-		late += now - next_frame > frequency * 3 / (S32_FRAME_RATE * 2) ? 1u : 0u;
+		late += taken > frequency * 3 / (S32_FRAME_RATE * 2) ? 1u : 0u;
+		if (taken > frequency / 4)
+			refreshes_owed = 0;
+		else if (taken > frequency * 5 / (S32_FRAME_RATE * 4))
+			refreshes_owed += (int64_t)(taken - frequency / S32_FRAME_RATE);
 		if (++frames == 120)
 			frames = late = 0;
 		else if (late == 8)
 		{
 			screen_paced = 0;
+			refreshes_owed = 0;
 #ifndef ORUNNERS_HANDHELD
 			if (audio)
 				SDL_SetAudioStreamFrequencyRatio(audio, 1.0f);    /* (sound_follows_screen's back to the clock) */
@@ -2681,6 +2804,146 @@ static void log_pace(bool work_done)
 }
 #endif
 
+#ifdef ORUNNERS_HANDHELD
+/* ---- a device whose GPU is slower than its processor: the frames mixed by the CPU (issue 81) ---- */
+
+#define WATCH_FRAMES 40     /* the frames a measure takes */
+#define WATCH_SLOW 6        /* the measures in a row under the pace that say the GPU does not keep it: four seconds at 60
+                               a second, so that a hitch, a second of them even, is not taken for it */
+#define WATCH_COMPARED 3    /* the measures of the CPU's frames: two seconds */
+#define WATCH_FROM 300      /* the first frames, not measured: the shaders made, the graphics sent up */
+#define WATCH_SETTLE 30     /* the first ones on the CPU, not measured: the GPU's last, the cores' speed going up */
+
+typedef enum { WATCH_GPU, WATCH_TO_CPU, WATCH_CPU, WATCH_TO_GPU, WATCH_DONE } watch_step;
+
+/* A frame's time ('taken', its wait for the pace in it) into the measure under way: true when the measure is done,
+   the frames' mean in 'mean'. With the wait, a late frame the next ones make up for is no loss of pace: at 60 a
+   second the mean is a frame's time however uneven they are, and longer only where the machine does not keep up */
+static bool measure_pace(uint64_t taken, uint64_t *mean)
+{
+	static uint64_t sum;
+	static int count;
+
+	sum += taken;
+	if (++count < WATCH_FRAMES)
+		return false;
+	*mean = sum / WATCH_FRAMES;
+	sum = 0;
+	count = 0;
+	return true;
+}
+
+/* The middle one of some measures (which it puts in order): a hitch in one of them does not count */
+static uint64_t middle_measure(uint64_t *means, int count)
+{
+	for (int index = 1; index < count; index++)
+		for (int at = index; at > 0 && means[at] < means[at - 1]; at--)
+		{
+			const uint64_t longer = means[at - 1];
+
+			means[at - 1] = means[at];
+			means[at] = longer;
+		}
+	return means[count / 2];
+}
+
+/* Each frame's end: where the GPU mixes the frames and WATCH_SLOW measures in a row are under 60 a second (by 3 in
+   100), the CPU mixes them, as with --cpu-mixer, and is measured the same; it goes on with them if it keeps the pace or
+   is quicker than the GPU was (by 5 in 100), else the GPU has them back. Once a run: it is not looked at again */
+static void watch_pace(void)
+{
+	static watch_step step;
+	static uint64_t last, gpu_time;
+	static uint64_t means[WATCH_SLOW];
+	static uint32_t frames;
+	static int measured;
+	const uint64_t frequency = SDL_GetPerformanceFrequency();
+	const uint64_t kept = frequency * 103 / (S32_FRAME_RATE * 100);    /* (a frame's time and 3 in 100 more) */
+	const uint64_t now = SDL_GetPerformanceCounter();
+	const uint64_t taken = now - last;
+	const bool stopped = last == 0 || taken > frequency / 4;    /* (the pause, the app in the background, a load) */
+	uint64_t mean = 0;
+
+	if (step == WATCH_DONE)
+		return;
+	last = now;
+	switch (step)
+	{
+		case WATCH_GPU:
+			if (!gpu_mixer || gpu_check || video_hashes)
+			{
+				step = WATCH_DONE;    /* (the CPU's already, or a check that wants them where they are) */
+				break;
+			}
+			if (++frames <= WATCH_FROM || stopped || !(gpu_mixed[0] || gpu_mixed[1]) || !measure_pace(taken, &mean))
+				break;    /* (a black screen or the splash is no work of the GPU's mixer) */
+			if (mean <= kept)
+				measured = 0;
+			else
+				means[measured++] = mean;
+			if (measured < WATCH_SLOW)
+				break;
+			gpu_time = middle_measure(means, measured);
+			sprites_on_both = gpu_sprites;
+			step = WATCH_TO_CPU;
+			break;
+		case WATCH_TO_CPU:
+			if (!gpu_mixer)
+			{
+				sprites_on_both = false;    /* (the GPU failed meanwhile: draw_on_gpu said so) */
+				step = WATCH_DONE;
+				break;
+			}
+			if (sprites_on_both && !(cpu_sprites_whole[0] && cpu_sprites_whole[1]))
+				break;
+			sprites_on_both = false;
+			gpu_mixer = false;
+			s32_video_sprite_ops_done();    /* (what the GPU did not take: it starts from an erase if it comes back) */
+			fprintf(stderr, "gl: %.1f frames a second with the GPU mixing them: the CPU mixes them, to compare (frame %"
+				PRIu64 ")\n", (double)frequency / (double)gpu_time, program_frames());
+			log_written();
+			frames = 0;
+			measured = 0;
+			next_frame = SDL_GetPerformanceCounter();    /* (at its own pace, not after the GPU's lost time) */
+			step = WATCH_CPU;
+			break;
+		case WATCH_CPU:
+			/* (a frame described is a black one: s32_video_mixing) */
+			if (++frames <= WATCH_SETTLE || stopped || s32_video_mixing(0)->mixed || !measure_pace(taken, &mean))
+				break;
+			means[measured++] = mean;
+			if (measured < WATCH_COMPARED)
+				break;
+			mean = middle_measure(means, measured);
+			if (mean <= kept || mean < gpu_time * 95 / 100)
+			{
+				fprintf(stderr, "gl: %.1f frames a second with the CPU mixing them, %.1f with the GPU: the CPU mixes them "
+					"from here on, as with --cpu-mixer\n", (double)frequency / (double)mean,
+					(double)frequency / (double)gpu_time);
+				step = WATCH_DONE;
+			}
+			else
+			{
+				fprintf(stderr, "gl: %.1f frames a second with the CPU mixing them, %.1f with the GPU: the GPU mixes them "
+					"from here on\n", (double)frequency / (double)mean, (double)frequency / (double)gpu_time);
+				sprites_on_both = gpu_sprites;
+				step = WATCH_TO_GPU;
+			}
+			log_written();
+			break;
+		case WATCH_TO_GPU:
+			if (sprites_on_both && !(gpu_sprites_whole[0] && gpu_sprites_whole[1]))
+				break;
+			sprites_on_both = false;
+			gpu_mixer = true;
+			step = WATCH_DONE;
+			break;
+		case WATCH_DONE:
+			break;
+	}
+}
+#endif
+
 #ifndef ORUNNERS_HANDHELD
 /* The screen paces the frames (apply_vsync): the sound plays at the pace they give it, a little faster or slower
    as its queue grows or shrinks around 3 frames (by half a percent at most, which no ear hears: 59.94 Hz takes a
@@ -2787,6 +3050,8 @@ static void on_frame_done(void)
 		wait_for_frame();
 #ifdef ORUNNERS_HANDHELD
 	log_pace(false);
+	if (!fast)
+		watch_pace();
 #endif
 }
 
@@ -3528,6 +3793,8 @@ int main(int argc, char **argv)
 		SDL_GL_ResetAttributes();
 		window = SDL_CreateWindow(TITLE, 640, 480, SDL_WINDOW_FULLSCREEN);
 	}
+#elif defined(ORUNNERS_PACE_TEST)
+	window = SDL_CreateWindow(TITLE, 1280, 720, 0);    /* (a device's game in a computer's window) */
 #elif defined(ORUNNERS_HANDHELD)
 	window = SDL_CreateWindow(TITLE, 640, 480, SDL_WINDOW_FULLSCREEN);    /* (SDL 3's full screen: the desktop's mode) */
 #else
@@ -3611,6 +3878,9 @@ int main(int argc, char **argv)
 	s32_init(NULL);
 	s32_video_init_graphics(assets_graphics());
 	s32_board.frame_shown = on_frame_shown;
+#ifdef ORUNNERS_HANDHELD
+	s32_board.sprites_due = on_sprites_due;
+#endif
 	game_sound_open();
 #ifdef ORUNNERS_CONSOLE
 	sound_join_sides(true);

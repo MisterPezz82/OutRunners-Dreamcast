@@ -4,8 +4,8 @@ The console version of the game (`OutRunners`) on Anbernic's H700 handhelds with
 port in `Roms/PORTS` (Ubuntu 22.04, aarch64, glibc 2.35, Anbernic's SDL 2.0.12), as SegaSonic's port is. It
 is the same game as on a computer, with what a handheld asks for:
 
-- **The game's own 4:3 picture**, as large as the 640 x 480 screen takes it, smooth pixels. OPTIONS has no
-  VIDEO page, and the title's menu no 2 PLAYERS.
+- **The game's own 4:3 picture**, as large as the 640 x 480 screen takes it. OPTIONS > VIDEO has
+  its PIXELS alone (SMOOTH, as it starts, SHARP, BILINEAR, CRT or CRT SOFT), and the title's menu no 2 PLAYERS.
 - **The handheld's buttons** (Sebas): the d-pad or the left stick steers, L1 (or R2) is the gas, L2 the brake,
   Y and B shift up and down, SELECT is the radio (the d-pad's up and down its songs), START starts and pauses
   (`ORUNNERS_ANBERNIC_BUTTONS`); in the menus A accepts and B goes back. OPTIONS' CONTROLS gives each action
@@ -13,8 +13,10 @@ is the same game as on a computer, with what a handheld asks for:
   buttons it has until then).
 - **MENU leaves the game**, as it leaves the firmware's other games; the volume keys turn the game's volume
   (OPTIONS > SOUND's VOLUME).
-- **The board's video on the four cores** (`runtime/src/workers.c`), the left screen alone in a one player
-  game (`s32_video_show_screens`).
+- **The board's video on the GPU** (2.0, OpenGL ES 3), the left screen alone in a one player game
+  (`s32_video_show_screens`). Where the GPU does not keep 60 frames a second and the processor is quicker at it, the
+  game goes to the processor by itself, once a run, the same picture, and `outrunners.log` says so: the video on the
+  four cores (`runtime/src/workers.c`), as up to 1.4.
 - **No first run on the handheld**: the game's graphics, sound and data come in its folder, taken out of
   the player's ROM set on the player's computer by OutRunners Anbernic.
 

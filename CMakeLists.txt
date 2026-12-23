@@ -5,7 +5,7 @@
 # Modified:    13-11-2026
 # Author:      Sebastian Toyos
 cmake_minimum_required(VERSION 3.20)
-project(outrunners VERSION 2.0.4 LANGUAGES C CXX)    # (the release's: OPTIONS shows it, the devices' packages carry it)
+project(outrunners VERSION 2.0.5 LANGUAGES C CXX)    # (the release's: OPTIONS shows it, the devices' packages carry it)
 
 # A generator of one configuration (Makefiles, Ninja: Linux's and macOS's by default) given no build type
 # builds the game optimized, as the packages are: without, it is slower (and issue 17's race showed)
@@ -350,6 +350,14 @@ if(ORUNNERS_DECOMPILED AND ORUNNERS_SOUND_DECOMPILED)
 		if(ORUNNERS_TOUCH_TEST)
 			target_sources(outrunners PRIVATE ports/sdl/touch.c)
 			target_compile_definitions(outrunners PRIVATE ORUNNERS_TOUCH ORUNNERS_TOUCH_TEST)
+		endif()
+		# another: OutRunners as a game device's build (the Switch's and Android's defines) in a computer's window,
+		# its GPU and its CPU as slow as the environment's SLOW_GPU and SLOW_CPU ask, to check that the frames go
+		# from one to the other (main.c's watch_pace)
+		option(ORUNNERS_PACE_TEST "Build OutRunners as a game device's, with a GPU or a CPU made slow" OFF)
+		if(ORUNNERS_PACE_TEST)
+			target_compile_definitions(orunners_game_console PUBLIC ORUNNERS_HANDHELD ORUNNERS_SCREEN_WIDE)
+			target_compile_definitions(outrunners PRIVATE ORUNNERS_PACE_TEST)
 		endif()
 		set_target_properties(outrunners PROPERTIES OUTPUT_NAME "OutRunners"
 			MACOSX_BUNDLE_BUNDLE_NAME "OutRunners" MACOSX_BUNDLE_GUI_IDENTIFIER io.github.cheviman.outrunners)

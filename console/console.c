@@ -2,9 +2,9 @@
  *    Name:        console.c
  *    Description: the console build's own versions of the game functions console/replaced.txt lists, and
  *                 what it tells the port
- *    Version:     0.1.6
+ *    Version:     0.1.9
  *    Created:     29-10-2026
- *    Modified:    05-12-2026
+ *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -29,6 +29,7 @@
 #define TRANSMISSION_MANUAL 1u       /* car transmission (car_select_wheel_transmissions): 0 automatic */
 #define WHEEL_CENTRE        0x80u    /* screen wheel: the middle (the car select's turntable stays) */
 #define WHEEL_MANUAL        0x20u    /* screen wheel: where the car select picks the manual transmission */
+#define BLACK_OFFSET        0x20u    /* the mixer's colour offset of black: -32 in 6 bits, a fade's own */
 
 console_state console;
 
@@ -350,6 +351,27 @@ static bool side_map_due(uint32_t mode)
 		&& mode != GAME_MODE_PLAY && mode != GAME_MODE_ENTRY_INVITATION;
 }
 
+/* The screen black from this frame on, for a scene that starts with a fade from black over one still shown: the fade's
+   first step comes a frame after the scene has cleared the screen and sent its colours, and until then the old picture
+   was seen with them (issue 31: START on the ranking, back to the title). The game's own scenes come after a fade out,
+   which leaves the mixer as this does (step_screen_fade) */
+void console_black_screen(void)
+{
+	screen->mixer_values.colour_offset_select = (screen->mixer_values.colour_offset_select & 0xFFu) | 0xC000u;
+	for (int channel = 0; channel < 3; channel++)
+		screen->mixer_values.colour_offsets[channel] = BLACK_OFFSET;
+	video_mixer_copy(screen->mixer + 0x3Eu, &screen->mixer_values.colour_offset_select, 1u);
+	video_mixer_copy(screen->mixer + 0x40u, &screen->mixer_values.colour_offsets[0], 3u);
+}
+
+/* The title from its start (game mode 1), from any screen at once */
+static uint32_t back_to_title(void)
+{
+	console_black_screen();
+	AS32(screen->game_mode) = GAME_MODE_RESTART;
+	return GAME_MODE_RESTART;
+}
+
 /* Each screen's frame before its game mode's code. The right seat starts only to join a 2 PLAYERS race, or a
    CLASSIC one with its own START, which shows its screen (its START is let alone otherwise), and shows the
    route map beside a race of the left one where the port has room for it; the left one's START opens the
@@ -373,8 +395,19 @@ uint32_t check_game_start(uint32_t mode)
 			screen->in_game = 0u;
 			screen->is_host = 0u;
 			reset_screen_sound();
-			AS32(screen->game_mode) = GAME_MODE_RESTART;
-			return GAME_MODE_RESTART;
+			return back_to_title();
+		}
+	}
+	if (console.demo_seats & (1u << screen->index))
+	{
+		/* (the network's link has just cleared the race records: the demo race's car, which the right seat's screen
+		   draws unseen behind the menu, would take its frame from an empty one and stop the game, issue 43. Its
+		   mode may be the entry invitation's by now, race_entries_update's of this frame, the host's entries here
+		   already: its first step still draws the demo's cars) */
+		console.demo_seats &= (uint8_t)~(1u << screen->index);
+		if (mode != GAME_MODE_PLAY)
+		{
+			return back_to_title();
 		}
 	}
 	if (screen->index != LEFT_SEAT)
@@ -384,8 +417,7 @@ uint32_t check_game_start(uint32_t mode)
 			case SIDE_MAP_ON:
 				return GAME_MODE_CONSOLE_SCENE;
 			case SIDE_MAP_OVER:
-				AS32(screen->game_mode) = GAME_MODE_RESTART;
-				return GAME_MODE_RESTART;
+				return back_to_title();
 			default:
 				break;
 		}
@@ -429,10 +461,12 @@ uint32_t check_game_start(uint32_t mode)
 		console.two_players = false;    /* (the race of both is over) */
 	if (console.classic && mode != GAME_MODE_PLAY && SCREEN(SCREEN_2)->game_mode != GAME_MODE_PLAY)
 		console.classic = false;
-	if (console_network_start_pending() && mode >= GAME_MODE_TITLE && mode <= GAME_MODE_RANKING)
+	if (console_network_start_pending() && ((mode >= GAME_MODE_TITLE && mode <= GAME_MODE_RANKING)
+		|| mode == GAME_MODE_ENTRY_INVITATION))
 	{
 		/* the network room's START: an ARCADE race of all its devices (network.c), both seats of one with
-		   two players as 2 PLAYERS starts them */
+		   two players as 2 PLAYERS starts them. From the entry invitation too: the host's entries, here with its
+		   START, have shown it (race_entries_update), and the START waited there while the host raced alone */
 		if (console_network_take_start() == 2)
 		{
 			console.two_players = true;
@@ -459,8 +493,7 @@ uint32_t check_game_start(uint32_t mode)
 		case MENU_REVERSE:
 			return start_game(menu, 0, mode);
 		case MENU_TITLE:
-			AS32(screen->game_mode) = GAME_MODE_RESTART;
-			return GAME_MODE_RESTART;
+			return back_to_title();
 		default:
 			return mode;
 	}

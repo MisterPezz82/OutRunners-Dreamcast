@@ -1216,16 +1216,121 @@ merged here; this repository adds console/, the ports and their documents.
   picture. Not tried: the devices.
 - 2.0.4: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.4.md: issue 82's
   CRT SOFT; the assets are 2.0.0's.
+- **VIDEO on the devices** (issues 85 and 87, the Switch; 75 and 77 asked for it too): OPTIONS > VIDEO with PIXELS
+  alone on the Switch, Android, iOS, the Anbernic and the R36S (WINDOW, FULL SCREEN, WIDE, VSYNC and 2 PLAYERS stay a
+  computer's: their screen is fixed, WIDE by its shape), saved in outrunners.ini; SMOOTH at first, as they were. The
+  filters were drawn on every device already; no version had the page there. Checked on Windows, a build with the
+  devices' defines in a window: the page, its five filters, CRT SOFT back after closing. Not tried: the devices.
+- **CRT's pace on a Raspberry Pi 4** (issue 86: 55 to 58 frames a second on OPTIONS > VIDEO with CRT or CRT SOFT):
+  where the screen paces the game (2.0's screen_paced) a frame late for its refresh stayed two, and up to 7 of 120
+  were let be, so the whole game ran at 57; 1.4.5 did not show such a frame and kept 60. The time late frames take is
+  owed to the game now (refreshes_owed): the next frame is left out for it, never two in a row, and a frame left out
+  is not drawn by the filter either. Checked on Windows with a 60 Hz screen made up, one frame of 24 late: 57.4
+  frames a second before, 60 after; none late, 60 and none left out in both. Not tried: a Raspberry Pi 4.
+- **What the frames ask of the GPU** (for issue 86: the page held 60 with the other filters, so CRT took a page near
+  the limit over it). The shaders made to count their own texture reads, WIDE 16:9: OPTIONS > VIDEO took about 3.6
+  million a frame (layers 1.54, mixing 1.24, sprites 0.79), as much as a heavy race scene, and its darkening, a shadow
+  over the whole screen between the title's sprites and the letters, parted the sprites' drawing in three by its draw
+  buffers, which a GPU that draws by tiles pays by writing its tiles out and reading them back. Now (gl_mixer.c): a
+  sprite's pixel reads once how far its row's end is (counted when the ROM goes up; 16 MB more of texture), not every
+  word before its own; a layer's row of one run does not read its runs; the mixing reads the row's empty layers and
+  the group's list once a pixel, not once a layer; what a sprite does not write is masked (glColorMaski; in OpenGL ES
+  3 GL_OES/EXT_draw_buffers_indexed, else the draw buffers change as before). About 2.0 million a frame there, 43%
+  less, the sprites in one go; the races ask less too. The same pixels (--gpu-check): 55,667 frames in seven runs
+  (Niagara, BAD BOY, REVERSE, TIME ATTACK, 2 PLAYERS, the menus twice), OpenGL and OpenGL ES, WIDE 16:9 to 21:9, with
+  the masks and without, 0 differ; as a control, a row's end taken one word off differs in 3,684 of 3,833. Mesa's
+  compiler takes the shaders (OpenGL ES 3.2 and GLSL 1.30, in WSL). Not tried: a Raspberry Pi 4, so neither its time
+  nor that this was all of the issue's cause; the Anbernic and the R36S with the bigger texture.
+- **CONTROLS on Android and iOS** (Sebas, 21-12-2026, before players ask): OPTIONS > CONTROLS for a game controller's
+  buttons (ORUNNERS_CONTROLS_PAGE), its pictures (input_prompts.bmp) in the APK and the app, PlayStation's symbols for
+  its controllers; the touch controls stay fixed. A phone may have neither key nor button: a touch, or Android's back,
+  leaves the control it waits for as it was. Checked on Windows, a build with the phone's defines and a virtual
+  DualShock 4: the page, R3 made the gas and written in controls.ini, a touch and the back leaving BRAKE as it was; the
+  APK has the pictures. Not tried: a phone; iOS's app (Xcode's build is the CI's).
+- **A device whose GPU does not keep the pace goes to the CPU's video by itself** (from issue 81; prevention, no
+  player has said so): 2.0's GPU mixing was tried on no Android phone, Anbernic nor R36S, and only the Switch has its
+  CPU's set. main.c's watch_pace, on the game devices' builds alone, measures the frames the GPU mixes 40 at a time
+  from the frame 300 on, their wait for the pace in them (a late frame the next ones make up for is no loss of pace; a
+  stop of a quarter of a second, the pause, the background, a load, is not measured). Six measures in a row under 60 a
+  second by 3 in 100: the CPU mixes the frames, as with --cpu-mixer, 30 to settle and three measures; it keeps them if
+  the middle one is at the pace or 5 in 100 quicker than the GPU's, else the GPU has them back.
+  Once a run, never looked at again; outrunners.log has a line for the change and one for the choice, with both paces.
+  No frame is left out for it. The sprites of a frame are drawn before it, into one of two buffers, and each side has
+  its own: before a change both sides draw them until the other side's two buffers were each erased and drawn there.
+  Which is quicker, before a device says: Android's phones differ too much, their CPU had 1.x's video on up to four
+  cores; the Anbernic's H700 (four Cortex-A53, Mali-G31) ran 1.x with every frame drawn, its frame's time never
+  written down here; the R36S's CPU took about 20 ms a frame in 1.4 with a quarter of a race's frames left out, so its
+  CPU would not reach 60 with every frame drawn, and whether its Mali-G31 does better only an R36S can say: there the
+  comparison may well keep the GPU. iOS draws with Metal, where the CPU has always mixed them: nothing to watch. The
+  Switch's stays the CPU's. What it cannot tell: the two measures are of different seconds of the game, so a race that
+  ends between them favours the CPU.
+  ORUNNERS_PACE_TEST builds OutRunners with the devices' defines in a computer's window; SLOW_GPU mixes each frame that
+  many times more (from the frame SLOW_GPU_FROM to SLOW_GPU_TO), SLOW_CPU makes the CPU's frames take that many ms. Checked on
+  Windows (RTX 3090, OpenGL 4.6), --frame-hashes against --cpu-mixer's: a race with the GPU at 14.5 frames a second
+  goes to the CPU 212 frames after it slowed, 60 then, 2,701 frames the same; with the CPU slower still (13.4 against
+  26.9) back to the GPU, 2,401 the same; 2 PLAYERS (42.1, then 60), 2,501 the same; the GPU as it is, no change in
+  3,601 frames, a stop of half a second among them, the same; the GPU slow for 60 frames alone (4 seconds of them), no
+  change. Without the sprites on both sides 2 frames differ, so the check sees it. A run beside another that filled the
+  GPU (before the measures were six) changed at the frame 823: a GPU busy with something else counts as slow. Built
+  with no warnings of the game's: Windows, Android, the Anbernic, the R36S, the Switch.
+  Not tried: any device.
+- 2.0.5: the version (CMakeLists.txt; the examples of the packages' names), docs/releases/v2.0.5.md: issues 85, 86 and 87,
+  CONTROLS on Android and iOS, the devices' GPU watched; the assets are 2.0.0's.
+- **CRT's scanlines at exactly twice the game's size** (found after 2.0.5, from a question in issue 87): 640x448, an
+  Anbernic's and an R36S's always and a Switch's 2 PLAYERS, had none: a row's two lines are at a quarter and three
+  quarters of it, as dark as each other. make_crt_overlay gives the first all its light there and takes from the second
+  what both gave up (0.736 of the first in CRT, 0.854 in CRT SOFT), so the picture is as bright as before. Checked on
+  Windows: the function before and after at each height from 200 to 2400, of 224 and 448 rows, both looks: the exact
+  doubles alone change; a window of 640x448 (WINDOW 2, WIDE OFF) has them in both looks. Not tried: a device. At sizes
+  near the double (2.05 times, say) the scanlines still came and went down the picture: the next entry.
+- **CRT's scanlines at any size**: a line's place was worked out from where it falls between its row's edges, which at a
+  size that is no whole number of times the game's drifts from row to row, so that the scanlines came and went down the
+  picture (720 lines: a row's darkening from 0.21 to 0.42; 459 lines: from none to 0.45). By its place among its row's
+  lines now (scanline, main.c): 0.22 to 0.24 and 0.22 to 0.26. Under twice the size a row has a line or two, no room
+  for a scanline: none there (the phosphor columns and the vignette stay). Checked with the function itself at every
+  height from half to twelve times 112, 224 and 448 rows, and a frame of the game worked out with it before and after
+  at 459 and 720 lines. Not tried: seen in the window.
+- **A split second of something wrong from the results to the title** (issue 31, issue 25's last report): START on the
+  ranking goes to the title at once, whose first step moves the background and sends its colours, while its fade from
+  black takes its first step a frame or two later; till then the ranking was seen with the background in pieces and the
+  title's colours. The arcade always gets there from a fade out. The same from the demo's race, the pause's QUIT GAME,
+  the network's start and the route map beside the race, as it came and as it went. Now the screen is black from that
+  same frame (console_black_screen, console.c). Checked frame by frame before and after (the ranking in 4:3, 16:9 and
+  21:9 and in its fade in, the car, the demo, QUIT GAME, RESTART, the map coming and going); 9,000 frames of ARCADE's
+  race with the same state as before. The network's start uses the same code, not tried for this.
+- **A network race's START stopping the game** (issue 43, still so in 2.0.1, its player's Steam Deck naming
+  race_car_draw_part; issue 20 most likely the same): the right seat's screen, not shown, runs the attract mode behind
+  the menu, its demo race from about frame 1530 on. link_set_up clears the race records, and the demo's car, of its own
+  model, took its frame from an empty one: an animation before its model's first, past the end of
+  race_car_body_wheel_kinds, and a rider's animation from there. The arcade reads some other word of its ROM; here it is
+  an access violation, or not, by what lies there. 2.0.1's check (a number at a time) could not see it, and its 60 races
+  pressed START at the frame 1300, before the demo. Now a seat whose demo race runs goes back to the title as the
+  records are cleared, at the link's start and its end (end_demo_races, console.demo_seats), whatever mode it is in by
+  then: with the host's entries here together with its START, race_entries_update has already put it in the entry
+  invitation, whose first step still draws the demo's cars (the fix's first version missed it: one stop in some 90
+  STARTs, nine of ten with the START 12 frames late). And another device's car keeps the model it was made of and an
+  animation of that model's, from the frame it is made in (keep_car_model; a record without its animation yet stopped
+  both devices).
+- **The host racing alone after its START** (found with the above, no player has said so): the same entry invitation on
+  the left seat's screen, where the START was not taken: that device stayed out and the host waited its 10 seconds. The
+  START is taken there too.
+- **Each device in a race of its own** (the same): the devices keep the newest block of each other, so two entries a
+  frame apart whose blocks came together lost the first, and a device that lost the host's hosted its own race (3 of 8
+  with the network read every 6 frames). Machine 1 takes the next entry once every device has seen the last, a second
+  at the most (hold_entries).
+  The three checked with pairs of headless games on one computer: 48 STARTs over the demo's frames, 17 of them with the
+  START late or the blocks 6 to 15 frames apart, no stop, no car's animation outside its model's, and both devices with
+  the same host and the same racers; menu, two_players and the first 6,500 frames of reverse the same as before, state
+  and picture. Not tried: two real devices, more than two, two players on one.
+- **A touch the system takes away** (found reading touch.c, no player has said so): SDL 3 says it with
+  SDL_EVENT_FINGER_CANCELED (Android's notifications pulled down, a call), which touch_event did not know: the wheel
+  or the pedal under that finger stayed held. It lets go now, as with the finger lifted. Not tried: a phone.
 
 ## To do
 
 - 32:9 (issue 44): for one player it would need each stage's scenery drawn further out than the game places
   it; for 2 PLAYERS side by side it is 16:9 a screen, which needs WIDE in 2 PLAYERS (today both screens are the
   board's 320).
-
-- Issue 25's last report, a split second of something wrong from the results to the title: not seen
-  pressing START on the route map or the ranking after ARCADE's race (the fades smooth, frame by frame);
-  the player to say which screen.
 
 - **The video on the GPU** (Sebas, 19-12-2026: "enviar a hardware video y sonido", "para fijar fps en todos
   lados"; his choice, OpenGL ES 3 of the port's own, so that the Switch and the Anbernic use theirs): the Switch's

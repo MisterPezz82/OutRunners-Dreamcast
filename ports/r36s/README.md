@@ -12,7 +12,9 @@ Anbernic build ([ports/anbernic](../anbernic/README.md)) with what this handheld
 - **Every frame drawn, the picture on the GPU** (2.0): the frames are mixed and their layers and sprites drawn by
   OpenGL ES 3 shaders on the Mali-G31, as on the other ports, so the RK3326's cores run the game and the sound
   board alone. Up to 1.4 the picture was drawn on the CPU (about 20 ms a frame with it), and a frame already past
-  its time was not drawn (`ORUNNERS_FRAMESKIP=2`), which 2.0 no longer does.
+  its time was not drawn (`ORUNNERS_FRAMESKIP=2`), which 2.0 no longer does. Where the GPU does not keep 60 frames a
+  second, the game tries the CPU's picture for two seconds, once a run, and stays with the quicker of the two;
+  `outrunners.log` says which.
 - **Built for the Cortex-A35** (`-mcpu=cortex_a35`, Zig's name for it).
 
 1.4 on an R36S (ArkOS 07312025, PortMaster 2026.06.23) ran at 60 frames a second, a quarter or so of the

@@ -1,9 +1,9 @@
 /**
  *    Name:        gl_mixer.c
  *    Description: a screen's frame mixed on the GPU (gl_mixer.h)
- *    Version:     0.1.4
+ *    Version:     0.1.6
  *    Created:     19-12-2026
- *    Modified:    20-12-2026
+ *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -38,16 +38,19 @@
  *                 own); the CPU's sprite buffer goes up into the screen's first
  *      marks      R8UI, a frame's size: the sprite buffers' marks (as the layers' 9 to 12)
  *      shadows    R8UI, a frame's size: the sprite buffers' pixels a shadow sprite was drawn over last
- *      empty      R8UI, a row of each layer's rows (8 the faded look's)
+ *      empty      R16UI, a frame's rows: the layers empty there, a bit each (8 the faded look's)
  *      palettes   R16UI, 128 x 128: 0 and 1 the screens', 2 the faded look's, 3 and 4 the screens' extra ones
  *      extra_set  R8UI, 128 x 128: the entries of the screens' extra palettes that are set
- *      orders     RGBA16UI, 8 x 16: each screen's sprite groups' lists of layers (the palette base; the sprite
- *                 groups it blends with; blend | offsets << 8 | shift << 10; the layer)
+ *      orders     RGBA16UI, 9 x 16: each screen's sprite groups' lists of layers (the palette base; the sprite
+ *                 groups it blends with; blend | offsets << 8 | shift << 10; the layer), and in the ninth the list's
+ *                 layers alone, 3 bits each, four a word
  *      video_ram  R16UI, 256 x 256: the video RAM's words
  *      tiles      R8UI, 2048 x 2048: the tiles' pens, 128 x 128 tiles of 16 x 16 a slice
  *      records    RGBA32UI, a row of each described layer's records (the layers' slices)
  *      runs       R16UI, 16 x 224: each described layer's rows' runs
- *      sprite_rom R32UI, 2048 x 2048: the sprite ROM's words (four banks of 1M words a slice)
+ *      sprite_rom R32UI, 2048 x 2048: the sprite ROM's words (four banks of 1M words a slice), then for each word how
+ *                 many there are from it to the first that ends a row, itself 0 (a byte for 4 bits a pen, one for 8;
+ *                 two words a texel): a sprite's pixel reads it once, not every word before its own in the row
  *      sprite_ram R32UI, 256 x 128: the copies of sprite RAM's words lists took their graphics from
  *      sprites    RGBA32UI, 256 x as many rows as needed: the sprites written down, 32 a row of 8 texels each
  *      overlay    R32UI, a frame's size: the picture over the frame, its pixels 0xAARRGGBB (alpha 0: transparent)
@@ -73,6 +76,8 @@ enum { UNIT_LAYERS = 1, UNIT_MARKS, UNIT_EMPTY, UNIT_PALETTES, UNIT_EXTRA_SET, U
 enum { TEXTURE_LAYERS, TEXTURE_MARKS, TEXTURE_EMPTY, TEXTURE_PALETTES, TEXTURE_EXTRA_SET, TEXTURE_ORDERS,
 	TEXTURE_VIDEO_RAM, TEXTURE_TILES, TEXTURE_RECORDS, TEXTURE_RUNS, TEXTURE_SHADOWS, TEXTURE_SPRITE_ROM,
 	TEXTURE_SPRITE_RAM, TEXTURE_SPRITES, TEXTURE_OVERLAY, TEXTURES };    /* (units 1 to 15: OpenGL ES 3 has 16) */
+enum { SPRITE_KINDS = 3 };    /* without marks, with them, shadows (write_kind) */
+enum { ORDER_WIDTH = S32_MIX_LAYERS + 1 };
 enum { ROM_SIDE = 2048, ROM_SLICE = ROM_SIDE * ROM_SIDE, SPRITES_ACROSS = 32 };
 enum { TILES_ACROSS = 128, TILES_SLICE = TILES_ACROSS * TILES_ACROSS, TILES_SIDE = TILES_ACROSS * 16 };
 
@@ -118,6 +123,8 @@ static const char fragment_source[] =
 	"int y;\n"
 	"int sprite_pixel;\n"
 	"int group;\n"
+	"int empty_here;\n"    /* the layers empty in this row, a bit each, and the group's layers, 3 bits each: read once */
+	"int order_here;\n"
 	"uvec4 entry_at(int k)\n"
 	"{\n"
 	"	return texelFetch(orders, ivec3(k, group, screen), 0);\n"
@@ -134,7 +141,7 @@ static const char fragment_source[] =
 	"int layer_pixel(int index, bool before)\n"
 	"{\n"
 	"	int slice = before && index == fade.x ? 8 : index;\n"
-	"	if (slice != 7 && texelFetch(empty, ivec3(y, slice, 0), 0).r != 0u)\n"
+	"	if (slice != 7 && ((empty_here >> slice) & 1) != 0)\n"
 	"		return 0;\n"
 	"	return int(texelFetch(layers, ivec3(x, y, slice), 0).r);\n"
 	"}\n"
@@ -144,7 +151,7 @@ static const char fragment_source[] =
 	"	pixel = 0;\n"
 	"	for (int k = start; k < 8; k++)\n"
 	"	{\n"
-	"		int index = layer_of(entry_at(k));\n"
+	"		int index = (order_here >> (3 * k)) & 7;\n"
 	"		if (index != 6)\n"
 	"		{\n"
 	"			pixel = layer_pixel(index, before) & 0x1fff;\n"
@@ -192,6 +199,9 @@ static const char fragment_source[] =
 	"	if (shadowed != 0 && texelFetch(shadows, ivec3(sprite_x, sprite_y, sprite_buffer), 0).r != 0u)\n"
 	"		sprite_pixel &= 0x7fff;\n"
 	"	group = (sprite_pixel >> group_shift) & group_mask;\n"
+	"	empty_here = int(texelFetch(empty, ivec3(y, 0, 0), 0).r);\n"
+	"	uvec4 list = entry_at(8);\n"
+	"	order_here = int(list.x) | int(list.y) << 12;\n"
 	"	int shadow = 0;\n"
 	"	int pixel;\n"
 	"	int k = top_layer(0, false, pixel, shadow);\n"
@@ -304,18 +314,24 @@ static const char layer_source[] =
 	"	}\n"
 	"	else\n"
 	"	{\n"
-	/* the last run over the column says whether it is drawn: the runs alternate from the record's first */
+	/* the last run over the column says whether it is drawn: the runs alternate from the record's first; a row of
+	   one run (draw_layer marks it) is all as its first */
 	"		bool drawn = (record.w & 16u) != 0u;\n"
-	"		bool shown = false;\n"
-	"		for (int k = 0; k < 15; k++)\n"
+	"		bool shown = drawn;\n"
+	"		if ((record.w & 0x80000000u) == 0u)\n"
 	"		{\n"
-	"			int from = int(texelFetch(runs, ivec3(k, y, slice), 0).r);\n"
-	"			int to = int(texelFetch(runs, ivec3(k + 1, y, slice), 0).r);\n"
-	"			if (x >= from && x < to)\n"
-	"				shown = drawn;\n"
-	"			if (to > right)\n"
-	"				break;\n"
-	"			drawn = !drawn;\n"
+	"			int from = int(texelFetch(runs, ivec3(0, y, slice), 0).r);\n"
+	"			shown = false;\n"
+	"			for (int k = 1; k < 16; k++)\n"
+	"			{\n"
+	"				int to = int(texelFetch(runs, ivec3(k, y, slice), 0).r);\n"
+	"				if (x >= from && x < to)\n"
+	"					shown = drawn;\n"
+	"				if (to > right)\n"
+	"					break;\n"
+	"				drawn = !drawn;\n"
+	"				from = to;\n"
+	"			}\n"
 	"		}\n"
 	"		if (shown && kind == 2u)\n"
 	"		{\n"
@@ -378,6 +394,7 @@ static const char sprite_source[] =
 	"uniform usampler2DArray sprite_rom;\n"
 	"uniform usampler2DArray sprite_ram;\n"
 	"uniform int ram_slice;\n"
+	"uniform int ends_slice;\n"
 	"flat in uvec4 r0, r1, r2, r3, r4, r5, r6, r7;\n"
 	"OUTPUT(0) uvec4 pixel_out;\n"
 	"OUTPUT(1) uvec4 marks_out;\n"
@@ -395,6 +412,15 @@ static const char sprite_source[] =
 	"	}\n"
 	"	uint place = (bank << 20u) | (index & 0xfffffu);\n"
 	"	return texelFetch(sprite_rom, ivec3(int(place & 2047u), int((place >> 11u) & 2047u), int(place >> 22u)), 0).r;\n"
+	"}\n"
+	/* a ROM word's count to the first that ends a row (upload_sprite_rom) */
+	"uint words_to_end(uint bank, uint index, bool bits8)\n"
+	"{\n"
+	"	uint place = (bank << 20u) | (index & 0xfffffu);\n"
+	"	uint half_place = place >> 1u;\n"
+	"	uint counts = texelFetch(sprite_rom, ivec3(int(half_place & 2047u), int((half_place >> 11u) & 2047u),\n"
+	"		ends_slice + int(half_place >> 22u)), 0).r;\n"
+	"	return (counts >> ((place & 1u) * 16u + (bits8 ? 8u : 0u))) & 255u;\n"
 	"}\n"
 	"uint table_entry(uint entry)\n"
 	"{\n"
@@ -436,10 +462,18 @@ static const char sprite_source[] =
 	"	uint word_number = steps_across / pens;\n"
 	"	uint index = steps_across % pens;\n"
 	"	uint end_pen = r2.z;\n"
-	"	if (end_pen != 0u)\n"
-	"		for (uint before = 0u; before < word_number; before++)\n"
-	"			if ((graphics(from_ram, r1.w, address + before) & pen_mask) == pen_mask)\n"
+	"	if (end_pen != 0u && word_number != 0u)\n"
+	"	{\n"
+	"		if (!from_ram)\n"
+	"		{\n"
+	"			if (words_to_end(r1.w, address, bits8) < word_number)\n"
 	"				discard;\n"
+	"		}\n"
+	"		else\n"
+	"			for (uint before = 0u; before < word_number; before++)\n"
+	"				if ((graphics(from_ram, r1.w, address + before) & pen_mask) == pen_mask)\n"
+	"					discard;\n"
+	"	}\n"
 	"	uint word = graphics(from_ram, r1.w, address + word_number);\n"
 	"	uint pen = (word >> (32u - bits * (index + 1u))) & pen_mask;\n"
 	"	if (pen == ((index == 0u || index == pens - 1u) ? end_pen : 0u))\n"
@@ -501,7 +535,10 @@ static struct
 	uint32_t tiles_up;
 	bool draws_sprites;    /* the sprites' shader built */
 	GLuint sprite_program, sprite_framebuffer;
-	GLint ram_slice;
+	GLint ram_slice, ends_slice;
+	int rom_slices;        /* the sprite ROM's slices of words, before those of its rows' ends */
+	uint16_t empty_rows[HEIGHT];        /* the layers empty in each row, a bit each */
+	void (GL_API *colour_mask)(GLuint number, GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
 	bool sprites_checked;  /* the sprites' framebuffer found complete */
 	uint32_t (*sprite_word)(uint32_t place);    /* the sprite ROM up, and its banks */
 	uint32_t sprite_banks;
@@ -540,6 +577,22 @@ static GLuint compile(GLenum kind, const char *version, const char *source, cons
 /* OpenGL 3's glBindFragDataLocation (GLSL 1.30 has no layout for a fragment shader's outputs; OpenGL ES 3's
    GLSL has, and no such function) */
 static void (GL_API *bind_frag_data_location)(GLuint program, GLuint number, const GLchar *name);
+
+/* What masks one of a framebuffer's attachments (OpenGL 3's glColorMaski; in OpenGL ES 3 an extension's), or NULL */
+static void (GL_API *colour_mask_function(bool es))(GLuint, GLboolean, GLboolean, GLboolean, GLboolean)
+{
+	const char *const extensions = es ? (const char *)glGetString(GL_EXTENSIONS) : NULL;
+	const char *name = es ? NULL : "glColorMaski";
+	void (GL_API *function)(GLuint, GLboolean, GLboolean, GLboolean, GLboolean) = NULL;
+
+	if (extensions && strstr(extensions, "GL_OES_draw_buffers_indexed"))
+		name = "glColorMaskiOES";
+	else if (extensions && strstr(extensions, "GL_EXT_draw_buffers_indexed"))
+		name = "glColorMaskiEXT";
+	if (name)
+		*(void **)&function = (void *)SDL_GL_GetProcAddress(name);
+	return function;
+}
 
 /* A program of 'vertex_text' and 'fragment_text', or 0; the fragment shader's 'outputs' (NULL-ended) numbered
    from 0 on OpenGL */
@@ -661,13 +714,12 @@ bool gl_mixer_open(SDL_Renderer *renderer)
 		SPRITE_BUFFERS);
 	gl.textures[TEXTURE_SHADOWS] = make_array(UNIT_SHADOWS, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE, WIDTH, HEIGHT,
 		SPRITE_BUFFERS);
-	gl.textures[TEXTURE_EMPTY] = make_array(UNIT_EMPTY, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE, HEIGHT,
-		SLICE_FADE + 1, 1);
+	gl.textures[TEXTURE_EMPTY] = make_array(UNIT_EMPTY, GL_R16UI, GL_RED_INTEGER, GL_UNSIGNED_SHORT, HEIGHT, 1, 1);
 	gl.textures[TEXTURE_PALETTES] = make_array(UNIT_PALETTES, GL_R16UI, GL_RED_INTEGER, GL_UNSIGNED_SHORT, 128, 128,
 		PALETTE_SLICES);
 	gl.textures[TEXTURE_EXTRA_SET] = make_array(UNIT_EXTRA_SET, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE, 128, 128,
 		SCREENS);
-	gl.textures[TEXTURE_ORDERS] = make_array(UNIT_ORDERS, GL_RGBA16UI, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, 8, 16,
+	gl.textures[TEXTURE_ORDERS] = make_array(UNIT_ORDERS, GL_RGBA16UI, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, ORDER_WIDTH, 16,
 		SCREENS);
 
 	/* the layers' shader, and its textures but the tiles' (made with the first frame's tiles) */
@@ -703,6 +755,8 @@ bool gl_mixer_open(SDL_Renderer *renderer)
 	if (gl.sprite_program)
 	{
 		gl.ram_slice = glGetUniformLocation(gl.sprite_program, "ram_slice");
+		gl.ends_slice = glGetUniformLocation(gl.sprite_program, "ends_slice");
+		gl.colour_mask = colour_mask_function(es);
 		glUseProgram(gl.sprite_program);
 		glUniform1i(glGetUniformLocation(gl.sprite_program, "sprite_rom"), UNIT_SPRITE_ROM);
 		glUniform1i(glGetUniformLocation(gl.sprite_program, "sprite_ram"), UNIT_SPRITE_RAM);
@@ -940,12 +994,26 @@ static void begin_layers(const s32_mixing *mixing)
 	glUniform1i(gl.tile_count, (GLint)mixing->tile_count);
 }
 
-/* A described layer drawn into its slice of the layers, its rows up first */
+/* A layer's empty rows into every layer's (they go up with the mixing) */
+static void keep_empty_rows(int slice, const bool *empty)
+{
+	for (int y = 0; y < HEIGHT; y++)
+		gl.empty_rows[y] = (uint16_t)((gl.empty_rows[y] & ~(1u << slice)) | (empty[y] ? 1u << slice : 0u));
+}
+
+/* A described layer drawn into its slice of the layers, its rows up first: those of one run over the whole row
+   marked (bit 31 of the record's last word), so that no pixel of theirs reads the runs */
 static bool draw_layer(int slice, const s32_layer_rows *rows, const s32_mixing *mixing)
 {
-	upload(TEXTURE_RECORDS, 0, slice, HEIGHT, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT, 0, rows->records);
+	static uint32_t records[HEIGHT][4];
+
+	memcpy(records, rows->records, sizeof(records));
+	for (int y = 0; y < HEIGHT; y++)
+		if (rows->runs[y][0] == 0 && rows->runs[y][1] >= mixing->width)
+			records[y][3] |= 0x80000000u;
+	upload(TEXTURE_RECORDS, 0, slice, HEIGHT, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT, 0, records);
 	upload(TEXTURE_RUNS, 0, slice, 16, HEIGHT, GL_RED_INTEGER, GL_UNSIGNED_SHORT, 0, rows->runs);
-	upload(TEXTURE_EMPTY, slice, 0, HEIGHT, 1, GL_RED_INTEGER, GL_UNSIGNED_BYTE, 0, rows->empty);
+	keep_empty_rows(slice, rows->empty);
 	glBindFramebuffer(GL_FRAMEBUFFER, gl.framebuffer);
 	glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, gl.textures[TEXTURE_LAYERS], 0, slice);
 	if (!gl.slices_checked)
@@ -965,20 +1033,50 @@ static bool draw_layer(int slice, const s32_layer_rows *rows, const s32_mixing *
 	return true;
 }
 
+/* For each of a slice's words (its banks', 1M each), how many there are from it to the first whose last pen is all
+   ones, itself 0 and 255 at the most (a sprite's row takes 63), round the bank as the sprites' addresses go: 4 bits
+   a pen in the low byte, 8 in the high; two words a texel */
+static void count_row_ends(const uint32_t *words, uint32_t *ends)
+{
+	enum { BANK = 1 << 20, MOST = 255 };
+
+	for (int first = 0; first < ROM_SLICE; first += BANK)
+	{
+		const uint32_t *const bank = &words[first];
+		uint32_t to_4 = MOST, to_8 = MOST;
+
+		/* (from the bank's first words, which follow its last) */
+		for (int index = BANK + MOST - 1; index >= 0; index--)
+		{
+			const uint32_t word = bank[index & (BANK - 1)];
+
+			to_4 = (word & 0x0f) == 0x0f ? 0 : (to_4 < MOST ? to_4 + 1 : MOST);
+			to_8 = (word & 0xff) == 0xff ? 0 : (to_8 < MOST ? to_8 + 1 : MOST);
+			if (index >= BANK)
+				continue;
+			if (index & 1)
+				ends[(first + index) / 2] = (to_4 | to_8 << 8) << 16;
+			else
+				ends[(first + index) / 2] |= to_4 | to_8 << 8;
+		}
+	}
+}
+
 /* The sprite ROM's words up, the first time and when the game's graphics change: ROM_SIDE x ROM_SIDE words a
-   slice, four banks of 1M words */
+   slice, four banks of 1M words; then their rows' ends, half a slice for each */
 static bool upload_sprite_rom(const s32_mixing *mixing)
 {
 	const uint32_t banks = mixing->sprite_banks ? mixing->sprite_banks : 1;
 	const uint32_t words = banks << 20;
-	const int slices = (int)((words + ROM_SLICE - 1) / ROM_SLICE);
+	const int rom_slices = (int)((words + ROM_SLICE - 1) / ROM_SLICE);
+	const int slices = rom_slices + (rom_slices + 1) / 2;
 	GLint most = 0;
-	uint32_t *slice_words;
+	uint32_t *slice_words;    /* (a slice's words, then their rows' ends) */
 
 	if (gl.sprite_word == mixing->sprite_word && gl.sprite_banks == banks && gl.sprite_tiles == mixing->tile_pens)
 		return true;
 	glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &most);
-	if (!mixing->sprite_word || slices > most || !(slice_words = malloc((size_t)ROM_SLICE * sizeof(uint32_t))))
+	if (!mixing->sprite_word || slices > most || !(slice_words = malloc((size_t)ROM_SLICE * 3 / 2 * sizeof(uint32_t))))
 	{
 		fprintf(stderr, "gl: the sprite ROM cannot go up (%u banks)\n", (unsigned)banks);
 		return false;
@@ -992,7 +1090,7 @@ static bool upload_sprite_rom(const s32_mixing *mixing)
 		glBindTexture(GL_TEXTURE_2D_ARRAY, gl.textures[TEXTURE_SPRITE_ROM]);
 		glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_R32UI, ROM_SIDE, ROM_SIDE, slices, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, NULL);
 	}
-	for (int slice = 0; slice < slices; slice++)
+	for (int slice = 0; slice < rom_slices; slice++)
 	{
 		for (uint32_t index = 0; index < ROM_SLICE; index++)
 		{
@@ -1001,8 +1099,12 @@ static bool upload_sprite_rom(const s32_mixing *mixing)
 			slice_words[index] = place < words ? mixing->sprite_word(place) : 0;
 		}
 		upload(TEXTURE_SPRITE_ROM, 0, slice, ROM_SIDE, ROM_SIDE, GL_RED_INTEGER, GL_UNSIGNED_INT, 0, slice_words);
+		count_row_ends(slice_words, &slice_words[ROM_SLICE]);
+		upload(TEXTURE_SPRITE_ROM, (slice & 1) * (ROM_SIDE / 2), rom_slices + slice / 2, ROM_SIDE, ROM_SIDE / 2,
+			GL_RED_INTEGER, GL_UNSIGNED_INT, 0, &slice_words[ROM_SLICE]);
 	}
 	free(slice_words);
+	gl.rom_slices = rom_slices;
 	gl.sprite_word = mixing->sprite_word;
 	gl.sprite_banks = banks;
 	gl.sprite_tiles = mixing->tile_pens;
@@ -1134,16 +1236,37 @@ static bool sprite_corners(const uint32_t *sprite, uint32_t number, GLfloat *int
 	return true;
 }
 
+/* What the sprites drawn next write: their pixels (not a shadow's), their marks (where there are any), their shadow.
+   The attachments left out are masked, the draw buffers as they were: a GPU that draws by tiles (a Raspberry Pi's, a
+   phone's) keeps its tiles, where other draw buffers have it write them all out and read them back (issue 86: a
+   menu's page, darkened by a shadow over all the screen, did so twice a frame). Where OpenGL ES cannot mask one
+   alone, the draw buffers change */
+static void write_kind(int kind)
+{
+	static const GLenum kinds[SPRITE_KINDS][3] = {
+		{ GL_COLOR_ATTACHMENT0, GL_NONE, GL_COLOR_ATTACHMENT2 },    /* without marks */
+		{ GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2 },
+		{ GL_NONE, GL_NONE, GL_COLOR_ATTACHMENT2 }                  /* shadows */
+	};
+
+	if (!gl.colour_mask)
+	{
+		glDrawBuffers(3, kinds[kind]);
+		return;
+	}
+	for (GLuint number = 0; number < 2; number++)
+	{
+		const GLboolean written = kinds[kind][number] != GL_NONE;
+
+		gl.colour_mask(number, written, written, written, written);
+	}
+}
+
 /* What the video wrote down for the sprite buffers, done on the GPU in its order: the erases cleared, the lists'
    sprites drawn, a run of them of one kind (with marks or not, shadows) a draw */
 static bool draw_sprite_ops(const s32_mixing *mixing)
 {
 	static const GLenum all[3] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2 };
-	static const GLenum kinds[3][3] = {
-		{ GL_COLOR_ATTACHMENT0, GL_NONE, GL_COLOR_ATTACHMENT2 },    /* without marks */
-		{ GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2 },
-		{ GL_NONE, GL_NONE, GL_COLOR_ATTACHMENT2 }                  /* shadows */
-	};
 	const s32_sprite_ops *const ops = s32_video_sprite_ops();
 	size_t sprite_count = 0;
 	size_t ram_count = 0;
@@ -1186,12 +1309,12 @@ static bool draw_sprite_ops(const s32_mixing *mixing)
 			continue;
 		if (!attach_sprite_buffer(buffer))
 			return false;
+		glDrawBuffers(3, all);
 		if (op->kind == S32_SPRITES_ERASE)
 		{
 			const GLuint fill[4] = { op->fill, 0, 0, 0 };
 			const GLuint none[4] = { 0, 0, 0, 0 };
 
-			glDrawBuffers(3, all);
 			glClearBufferuiv(GL_COLOR, 0, fill);
 			glClearBufferuiv(GL_COLOR, 2, none);
 			if (op->marks)
@@ -1199,6 +1322,7 @@ static bool draw_sprite_ops(const s32_mixing *mixing)
 			continue;
 		}
 		glUniform1i(gl.ram_slice, op->ram >= 0 ? op->ram : 0);
+		glUniform1i(gl.ends_slice, gl.rom_slices);
 		{
 			GLsizei corners = 0;
 			GLint run_start = 0;
@@ -1216,7 +1340,7 @@ static bool draw_sprite_ops(const s32_mixing *mixing)
 				{
 					if (run_kind >= 0 && corners > run_start)
 					{
-						glDrawBuffers(3, kinds[run_kind]);
+						write_kind(run_kind);
 						glDrawArrays(GL_TRIANGLES, run_start, corners - run_start);
 					}
 					run_kind = kind;
@@ -1224,6 +1348,8 @@ static bool draw_sprite_ops(const s32_mixing *mixing)
 				}
 				corners += 6;
 			}
+			if (gl.colour_mask)
+				write_kind(1);    /* (nothing masked: the erases, and what SDL draws) */
 		}
 	}
 	glVertexAttribPointer(ATTRIBUTE_CORNER, 2, GL_FLOAT, GL_FALSE, 0, rectangle_corners);
@@ -1237,7 +1363,7 @@ static bool upload_mixing(const s32_mixing *mixing)
 {
 	const int screen = mixing->screen;
 	const int width = mixing->width;
-	static uint16_t orders[16][8][4];
+	static uint16_t orders[16][ORDER_WIDTH][4];
 
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
@@ -1257,7 +1383,7 @@ static bool upload_mixing(const s32_mixing *mixing)
 			upload(TEXTURE_LAYERS, 0, index, width, HEIGHT, GL_RED_INTEGER, GL_UNSIGNED_SHORT, WIDTH,
 				mixing->layers[index]);
 			if (mixing->empty[index])
-				upload(TEXTURE_EMPTY, index, 0, HEIGHT, 1, GL_RED_INTEGER, GL_UNSIGNED_BYTE, 0, mixing->empty[index]);
+				keep_empty_rows(index, mixing->empty[index]);
 		}
 		gl.layers_up = false;
 		if (described)
@@ -1285,7 +1411,7 @@ static bool upload_mixing(const s32_mixing *mixing)
 		{
 			upload(TEXTURE_LAYERS, 0, SLICE_FADE, width, HEIGHT, GL_RED_INTEGER, GL_UNSIGNED_SHORT, WIDTH,
 				mixing->fade_pixels);
-			upload(TEXTURE_EMPTY, SLICE_FADE, 0, HEIGHT, 1, GL_RED_INTEGER, GL_UNSIGNED_BYTE, 0, mixing->fade_empty);
+			keep_empty_rows(SLICE_FADE, mixing->fade_empty);
 		}
 		upload(TEXTURE_PALETTES, 0, PALETTE_FADE, 128, 128, GL_RED_INTEGER, GL_UNSIGNED_SHORT, 0, mixing->fade_palette);
 	}
@@ -1306,7 +1432,11 @@ static bool upload_mixing(const s32_mixing *mixing)
 			mixing->extra_palette);
 		upload(TEXTURE_EXTRA_SET, 0, screen, 128, 128, GL_RED_INTEGER, GL_UNSIGNED_BYTE, 0, mixing->extra_set);
 	}
+	upload(TEXTURE_EMPTY, 0, 0, HEIGHT, 1, GL_RED_INTEGER, GL_UNSIGNED_SHORT, 0, gl.empty_rows);
 	for (int group = 0; group < 16; group++)
+	{
+		uint32_t list = 0;
+
 		for (int k = 0; k < 8; k++)
 		{
 			const s32_mix_layer *layer = &mixing->orders[group][k];
@@ -1315,8 +1445,12 @@ static bool upload_mixing(const s32_mixing *mixing)
 			orders[group][k][1] = layer->sprite_blend;
 			orders[group][k][2] = (uint16_t)(layer->blend | (layer->offsets & 3) << 8 | (layer->shift & 3) << 10);
 			orders[group][k][3] = layer->index;
+			list |= (uint32_t)(layer->index & 7) << (3 * k);
 		}
-	upload(TEXTURE_ORDERS, 0, screen, 8, 16, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, 0, orders);
+		orders[group][8][0] = (uint16_t)(list & 0xfff);
+		orders[group][8][1] = (uint16_t)(list >> 12);
+	}
+	upload(TEXTURE_ORDERS, 0, screen, ORDER_WIDTH, 16, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, 0, orders);
 	return true;
 }
 
@@ -1375,6 +1509,19 @@ bool gl_mixer_draw(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect 
 	glUniform1i(gl.swap, gl.swap_red_blue);
 	glViewport(place->x, place->y, place->w, place->h);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+#ifdef ORUNNERS_PACE_TEST
+	{
+		/* (main.c's watch_pace checked on a computer: a slow GPU, the frame mixed SLOW_GPU times more from the frame
+		   SLOW_GPU_FROM to the frame SLOW_GPU_TO, the same pixels each time) */
+		const char *const asked = SDL_getenv("SLOW_GPU"), *const from = SDL_getenv("SLOW_GPU_FROM");
+		const char *const to = SDL_getenv("SLOW_GPU_TO");
+		const bool slow = asked && (!from || mixing->frame >= SDL_strtoul(from, NULL, 10))
+			&& (!to || mixing->frame <= SDL_strtoul(to, NULL, 10));
+
+		for (unsigned long again = slow ? SDL_strtoul(asked, NULL, 10) : 0; again > 0; again--)
+			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	}
+#endif
 	put_state_back(&state);
 	return true;
 }

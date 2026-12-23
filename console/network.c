@@ -2,9 +2,9 @@
  *    Name:        network.c
  *    Description: the network game: rooms (HOST, JOIN) of up to four devices, each one of the arcade's linked
  *                 cabinets in the room's races, over arcade-lan's linked game (lan/)
- *    Version:     0.2.2
+ *    Version:     0.2.4
  *    Created:     30-10-2026
- *    Modified:    20-12-2026
+ *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -40,6 +40,7 @@
 #define RECORD_BYTES        0x70u      /* of a race record, those the link carries */
 #define RECORD_SIZE         0x80u
 #define ENTRIES_CUT         0x28u      /* race_entries_update's entry_frames once every player is in */
+#define ENTRY_HELD_MOST     60u        /* frames the next entry waits for the devices to see the last (hold_entries) */
 #define RACE_PART           0x30u      /* a race record's race (race_record_clear): the car's state, its passes */
 
 /* What a record's numbers index in the game, for those from the network (check_record) */
@@ -47,6 +48,8 @@
 #define LAST_STAGE          0x1Eu      /* the map's stages, 0-1E */
 #define CAR_MODELS          8u
 #define COURSES             10u        /* course_records: a course each goal */
+#define BODY_ANIMATIONS     0x70u      /* a car's, from its model's first (race_car_body_wheel_kinds) */
+#define NO_MODEL            0xFFu
 #define SPRITE_ANIMATIONS   0x22B2u    /* sprite_animations' entries (034138, 8AC8 bytes) */
 
 /* What a device says of itself (lan_set_status) */
@@ -71,8 +74,11 @@ static struct
 	uint32_t link_ids[MACHINES];
 	bool link_lost[MACHINES];
 	bool entries_taken[SLOTS];  /* player 0's entries taken on for machine 1 gone: the players accepted */
+	uint8_t car_models[SLOTS];  /* the models the race's cars were made of (NO_MODEL: none made yet) */
 	uint8_t slots[SLOTS][RECORD_BYTES];
 	int start_pending;         /* the room's START, for the left seat's frame: 0, 1 or 2 seats */
+	uint8_t entry_serial;      /* the last entry of the races (machine 1's record), */
+	uint32_t entry_frame;      /* and the frame it came (hold_entries) */
 	bool waiting;              /* a race waits for a device unheard */
 } net;
 
@@ -97,6 +103,16 @@ static void clear_screen_entries(uint32_t screen_block)
 	SCREEN(screen_block)->entrant_count = 0u;
 	SCREEN(screen_block)->entry_accepted = 0u;
 	SCREEN(screen_block)->is_host = 0u;
+}
+
+/* The seats whose demo race runs, back to the title at their next frame (check_game_start): the race records its
+   cars are drawn from are cleared now */
+static void end_demo_races(void)
+{
+	console.demo_seats = 0u;
+	for (int seat = 0; seat < 2; seat++)
+		if (SCREEN(seat ? SCREEN_2 : SCREEN_1)->game_mode == GAME_MODE_DEMO_RACE)
+			console.demo_seats |= (uint8_t)(1u << seat);
 }
 
 /* The two seats as machine 'machine' of 'machines' (network_check_join and network_check_result's set-up,
@@ -133,6 +149,10 @@ static void link_set_up(int machine, int machines)
 	memset(net.slots, 0, sizeof(net.slots));
 	memset(net.link_lost, 0, sizeof(net.link_lost));
 	memset(net.entries_taken, 0, sizeof(net.entries_taken));
+	memset(net.car_models, NO_MODEL, sizeof(net.car_models));
+	net.entry_serial = 0u;
+	net.entry_frame = net.frame;
+	end_demo_races();
 	net.linked = true;
 	net.machine = machine;
 	net.machines = machines;
@@ -152,6 +172,7 @@ static void link_end(void)
 	clear_screen_entries(SCREEN_1);
 	clear_screen_entries(SCREEN_2);
 	memset(RACE(RACE_COPY_1), 0, SLOTS * RECORD_SIZE);
+	end_demo_races();
 	world->car_numbers[0] = game->car_numbers[0] = 0u;
 	world->car_numbers[1] = game->car_numbers[1] = 1u;
 }
@@ -767,6 +788,63 @@ void console_network_problem_seen(void)
 
 /* ---- the game's link, in place of the board ---- */
 
+/* Another device's record, once its car is made here: the car's model and one of that model's animations, however
+   late its choice of car came or whatever its animation was before its race. race_car_draw finds the riders of the
+   frame by the animation less the model's first, past the end of its table for another model's (issues 20 and 43) */
+static void keep_car_model(struct race *copy, uint8_t model)
+{
+	uint32_t body;
+
+	if (model >= CAR_MODELS)
+		return;
+	body = (uint32_t)copy->state.animation - race_car_first_body_animations[RACE_MODEL(copy)];
+	if (RACE_MODEL(copy) == model && body < BODY_ANIMATIONS)
+		return;
+	RACE_SET_MODEL(copy, model);
+	copy->state.animation = race_car_first_body_animations[model];
+	copy->state.frame = 0u;
+}
+
+/* The race's cars made (race_cars_start), each from its record: another device's car stays of that model to the
+   race's end (keep_car_model). Once a race: the first screen's cars, for the two of 2 PLAYERS */
+void console_network_cars_started(void)
+{
+	if (!net.linked || screen->game_mode != GAME_MODE_PLAY)
+		return;
+	for (int slot = 0; slot < net.machines * 2; slot++)
+	{
+		struct race *const copy = RACE(RACE_COPY_1 + (uint32_t)slot * RECORD_SIZE);
+
+		if (net.car_models[slot] == NO_MODEL)
+			net.car_models[slot] = RACE_MODEL(copy);
+		if (slot / 2 + 1 != net.machine)
+			keep_car_model(copy, net.car_models[slot]);    /* (drawn this frame already) */
+	}
+}
+
+/* Machine 1: a request to enter waits until every device still heard has seen the last entry (entry_serial_seen),
+   as race_entries_update means to and does not (it compares its own record each time): of a device's blocks the
+   newest is kept, so two entries a frame apart, their blocks come together, lost the first one there, and that
+   device hosted a race of its own. A second at the most: a device busy with a race does not see them */
+static void hold_entries(void)
+{
+	const uint8_t entry_serial = RACE(RACE_1)->entry_serial;
+	bool seen = true;
+
+	if (net.entry_serial != entry_serial)
+	{
+		net.entry_serial = entry_serial;
+		net.entry_frame = net.frame;
+	}
+	for (int slot = 0; slot < net.machines * 2; slot++)
+		if (!player_lost(slot) && game->race_copies[slot].entry_serial_seen != entry_serial)
+			seen = false;
+	if (seen || net.frame - net.entry_frame >= ENTRY_HELD_MOST)
+		return;
+	for (int slot = 0; slot < net.machines * 2; slot++)
+		game->race_copies[slot].entry_request = 0u;
+}
+
 /* Each frame, the race records of all the players into 20FC00 (link_receive_records): this device's own two,
    and the others' as their newest blocks brought them */
 void link_receive_records(void)
@@ -783,8 +861,13 @@ void link_receive_records(void)
 		if (slot / 2 + 1 == net.machine)
 			memcpy(copy, RACE(slot & 1 ? RACE_2 : RACE_1), RECORD_BYTES);
 		else
+		{
 			memcpy(copy, net.slots[slot], RECORD_BYTES);
+			keep_car_model(copy, net.car_models[slot]);
+		}
 	}
+	if (net.machine == 1)
+		hold_entries();
 }
 
 /* The records go with the port's frame (console_network_frame), not to a link board */

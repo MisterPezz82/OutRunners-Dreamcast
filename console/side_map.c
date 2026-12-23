@@ -3,9 +3,9 @@
  *    Description: the race's route map beside it (a tall screen's room under the picture): the right seat,
  *                 unseen with one player, shows the game's close-up route map, its car as far along the
  *                 route as the left seat's car is
- *    Version:     0.1.1
+ *    Version:     0.1.2
  *    Created:     30-10-2026
- *    Modified:    24-11-2026
+ *    Modified:    22-12-2026
  *    Author:      Sebastian Toyos
  *
  *    license:BSD-3-Clause
@@ -343,6 +343,7 @@ int console_side_map_frame(bool due)
 		if (!side.running)
 		{
 			side.progress = 0;
+			console_black_screen();
 			screen->fade_kind = 1u;    /* (from black) */
 			screen->flags |= 1u;
 		}
