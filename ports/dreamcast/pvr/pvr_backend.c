@@ -55,14 +55,17 @@ static struct
 #define TR_BYTES (32 * 1024)
 static uint8_t list_op[2][OP_BYTES] __attribute__((aligned(32)));
 static uint8_t pt_kept[2][PT_KEPT][PT_PART] __attribute__((aligned(32)));
-static uint8_t *pt_more[2][PT_PARTS - PT_KEPT];
+static uint8_t *pt_more[2][PT_PARTS - PT_KEPT];    /* (as malloc gave them: pt_part aligns) */
 static uint32_t pt_fill[2][PT_PARTS];        /* the bytes in each part */
 static int pt_at[2];                         /* the part being filled */
 static uint32_t pt_borrowed;                 /* (measurement: parts taken from the other set) */
 static bool pt_refused;                      /* (the heap had no part: not asked again for this picture) */
 static uint8_t *pt_part(int set, int part)
 {
-	return part < PT_KEPT ? pt_kept[set][part] : pt_more[set][part - PT_KEPT];
+	if (part < PT_KEPT) return pt_kept[set][part];
+	/* (32 bytes over, aligned here: memalign asks the heap for more than it keeps, so the gaps the last
+	   2 PLAYERS race left were each a little short for the next one's) */
+	return (uint8_t *)(((uintptr_t)pt_more[set][part - PT_KEPT] + 31u) & ~(uintptr_t)31u);
 }
 static uint8_t list_tr[2][TR_BYTES] __attribute__((aligned(32)));
 static size_t used_op, used_pt, used_tr;    /* (of the set being recorded) */
@@ -322,7 +325,7 @@ static void *reserve_pt(size_t bytes)
 		if (part + 1 == PT_PARTS || pt_refused) { overflows++; return NULL; }
 		part++;
 		if (part >= PT_KEPT && !pt_more[cur][part - PT_KEPT] &&
-			!(pt_more[cur][part - PT_KEPT] = memalign(32, PT_PART)) && !pt_from_other(part - PT_KEPT))
+			!(pt_more[cur][part - PT_KEPT] = malloc(PT_PART + 32)) && !pt_from_other(part - PT_KEPT))
 		{
 			pt_refused = true;
 			overflows++;
