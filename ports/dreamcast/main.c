@@ -24,12 +24,12 @@ static s32_script *autoplay;
 #ifdef ORUNNERS_CONSOLE
 /* Test builds: the console menus' actions from the disc as well (assets/actions.txt, the console headless's
    --actions format: a frame and up, down, left, right, accept, back or start a line; and pause, the pause
-   for four seconds) */
+   for four seconds; quit, the same pause ended with QUIT GAME) */
 #include "console.h"
 #define TEST_ACTIONS 64
-static struct { uint32_t frame; uint32_t bits; bool pause; } test_actions[TEST_ACTIONS];
+static struct { uint32_t frame; uint32_t bits; bool pause, quit; } test_actions[TEST_ACTIONS];
 static int test_action_count;
-static bool test_pause_due;
+static bool test_pause_due, test_quit_due;
 
 static void test_actions_load(void) {
     static const char *const names[ACTIONS] = { "up", "down", "left", "right", "accept", "back", "start" };
@@ -40,7 +40,8 @@ static void test_actions_load(void) {
     while (fgets(line, sizeof(line), in) && test_action_count < TEST_ACTIONS) {
         if (line[0] == '#' || sscanf(line, "%lu %31s", &frame, name) != 2) continue;
         test_actions[test_action_count].frame = (uint32_t)frame;
-        test_actions[test_action_count].pause = strcmp(name, "pause") == 0;
+        test_actions[test_action_count].quit = strcmp(name, "quit") == 0;
+        test_actions[test_action_count].pause = strcmp(name, "pause") == 0 || test_actions[test_action_count].quit;
         for (int a = 0; a < ACTIONS; a++)
             if (strcmp(name, names[a]) == 0) test_actions[test_action_count].bits = ACTION_BIT(a);
         test_action_count++;
@@ -52,7 +53,7 @@ static void test_actions_apply(void) {
     if (test_action_count) console_offer_two_players(true);    /* (a test: 2 PLAYERS without a second pad) */
     for (int i = 0; i < test_action_count; i++)
         if (test_actions[i].frame == (uint32_t)s32_board.frame) {
-            if (test_actions[i].pause) test_pause_due = true;
+            if (test_actions[i].pause) { test_pause_due = true; test_quit_due = test_actions[i].quit; }
             else console_actions(test_actions[i].bits);
         }
 }
@@ -200,7 +201,10 @@ static void run_pause(void) {
     rumble_frame(false);
     (void)dc_menu_actions();
     for (int frames = 0;; frames++) {
-        if (test_action_count && frames >= 240) break;    /* (a test's pause ends by itself) */
+        if (test_action_count && frames >= 240) {    /* (a test's pause ends by itself) */
+            if (test_quit_due) console_quit_game();
+            break;
+        }
         dl_overlay(list, console_pause_sprites(list, sizeof(list), choice));
         dc_pvr_draw();
         const uint32_t pressed = dc_menu_actions();
