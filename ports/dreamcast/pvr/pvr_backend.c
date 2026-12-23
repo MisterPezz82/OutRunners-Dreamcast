@@ -207,6 +207,9 @@ static void *submit_main(void *arg)
 		if (j->used_op) pvr_prim(list_op[n], j->used_op);
 		pvr_list_finish();
 		pvr_list_begin(PVR_LIST_PT_POLY);
+#ifdef DC_HEAP_MARKS
+		{ extern volatile uint32_t dc_heap_marks[16]; if (j->used_pt > dc_heap_marks[7]) dc_heap_marks[7] = j->used_pt; }
+#endif
 		if (j->used_pt) pvr_prim(list_pt[n], j->used_pt);
 		pvr_list_finish();
 		pvr_list_begin(PVR_LIST_TR_POLY);

@@ -95,7 +95,7 @@ volatile uint32_t dc_heap_marks[16];
 static void heap_mark(int at) {
     const uint32_t held = (uint32_t)mallinfo().fordblks;
     const uint32_t rest = 0x8d000000u - 65536u - (uint32_t)mm_sbrk(0);
-    if (at < 8) { dc_heap_marks[at] = held; dc_heap_marks[at + 8] = held + rest; }
+    if (at < 7) { dc_heap_marks[at] = held; dc_heap_marks[at + 8] = held + rest; }
 }
 #else
 #define heap_mark(at) ((void)0)
@@ -389,7 +389,12 @@ static void frame_callback(void) {
 #ifndef DC_NO_VMU
     dc_vmu_frame(dc_frame_count);
 #endif
-    if (dc_frame_count == 5000) heap_mark(7);
+#ifdef DC_HEAP_MARKS
+    if ((dc_frame_count & 255) == 0) {    /* (the least free in play) */
+        const uint32_t held = (uint32_t)mallinfo().fordblks + (0x8d000000u - 65536u - (uint32_t)mm_sbrk(0));
+        if (!dc_heap_marks[15] || held < dc_heap_marks[15]) dc_heap_marks[15] = held;
+    }
+#endif
     if (dc_frame_count == 900) {
         /* (measurement, once in play: the largest free block, and all the free heap) */
         extern volatile uint32_t dc_heap_free_total;

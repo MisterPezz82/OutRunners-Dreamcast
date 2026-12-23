@@ -864,7 +864,12 @@ int assets_pack_read_media(pack_reader *reader)
 	wav_count = count;
 	for (uint32_t wav = 0; wav < count; wav++)
 	{
+#ifdef ASSETS_SAMPLES_ELSEWHERE    /* (each name as long as it is: split_pack.py) */
+		uint32_t room;
+		const uint8_t *name = pack_get32(reader, &room) ? pack_get_bytes(reader, room) : NULL;
+#else
 		const uint8_t *name = pack_get_bytes(reader, WAV_NAME_ROOM);
+#endif
 
 		if (!name || !pack_get32(reader, &wavs[wav].length))
 			return 0;

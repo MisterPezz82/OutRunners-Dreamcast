@@ -62,6 +62,9 @@ CFLAGS += -DRT_BUILD_US=4000
 CFLAGS += -DORUNNERS_CONSOLE -DORUNNERS_HANDHELD -DORUNNERS_TWO_PLAYERS -DORUNNERS_SYSTEM_EXIT -DORUNNERS_NO_NETWORK -DORUNNERS_GHOST_PACKED
 CFLAGS += -DS32_VIDEO_EXTRA_ELSEWHERE '-DORUNNERS_VERSION="0.6.0 DC"' -DORUNNERS_SCREEN_POSITION -I$(ROOT)/console -I$(ROOT)/src
 
+# The game's own code and the menus: the memory counts more than the last of their speed (KOS's flags are -O3)
+SMALLER := -O2
+
 # Dependency generation flags
 DEPFLAGS = -MMD -MP
 
@@ -168,7 +171,7 @@ CONSOLE_OBJS := $(patsubst $(ROOT)/console/%.c,$(BUILD)/console/%.o,$(CONSOLE_SR
 
 $(BUILD)/console/%.o: $(ROOT)/console/%.c
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(SMALLER) $(DEPFLAGS) -c $< -o $@
 
 # Objects for game library: game code + glue
 GAME_LIB_OBJS := $(GAME_OBJS) $(GAME_GLUE_OBJS) $(CONSOLE_OBJS)
@@ -184,7 +187,7 @@ game-check: $(GAME_LIB_PATH) $(SOUND_LIB_PATH)
 # Pattern rule for game objects
 $(GAME_OBJ_DIR)/%.o: $(GAME_SRC_DIR)/%.c
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -I$(ROOT)/src $(DEPFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(SMALLER) -I$(ROOT)/src $(DEPFLAGS) -c $< -o $@
 
 # Compile sound sources
 # Pattern rule for sound objects

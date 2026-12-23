@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """The Dreamcast disc's files from the game's assets pack (runtime/src/assets_pack.c, version 2):
-core.assets  the pack without its graphics and samples (their names, lengths and places stay), as the game
+core.assets  the pack without its graphics and samples (their names, each after its length, lengths and places stay), as the game
              built with ASSETS_SAMPLES_ELSEWHERE and ASSETS_LAYOUT_APART reads it
 core.layout  the pieces' links and how their values lie, which only the loader reads and lets go
 tiles.bin    the 32768 tiles, 256 pens each; sprites.bin, the sprite ROM's 16 MiB of words
@@ -97,7 +97,8 @@ def main():
         name = pack.bytes(NAME)
         length = pack.u32(10000000)
         wavs.append(pack.bytes(length))
-        core += name + struct.pack('<I', length)
+        name = name.rstrip(b'\0') + b'\0'
+        core += struct.pack('<I', len(name)) + name + bytes(-len(name) % 4) + struct.pack('<I', length)
     rest = pack.at
     pcm = bytearray(b'\xff') * (GROUPS * GROUP_SIZE)
     places = [(pack.u32(), pack.u32(len(wavs) - 1)) for _ in range(pack.u32(100000))]
