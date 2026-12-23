@@ -88,6 +88,20 @@ volatile uint32_t dc_heap_free_total;
 #include <unistd.h>
 #include <stdint.h>
 
+#ifdef DC_HEAP_MARKS
+/* (measurement: the memory free at each step of the loading, then in play: in the heap, and all) */
+volatile uint32_t dc_heap_marks[16];
+#include <unistd.h>
+extern void *mm_sbrk(intptr_t);
+static void heap_mark(int at) {
+    const uint32_t held = (uint32_t)mallinfo().fordblks;
+    const uint32_t rest = 0x8d000000u - 65536u - (uint32_t)mm_sbrk(0);
+    if (at < 8) { dc_heap_marks[at] = held; dc_heap_marks[at + 8] = held + rest; }
+}
+#else
+#define heap_mark(at) ((void)0)
+#endif
+
 int dc_fault_install(void);
 int dc_task_stack_check(int full);
 extern volatile uint32_t dc_fault_code;
@@ -376,9 +390,11 @@ static void frame_callback(void) {
 #ifndef DC_NO_VMU
     dc_vmu_frame(dc_frame_count);
 #endif
+    if (dc_frame_count == 5000) heap_mark(7);
     if (dc_frame_count == 900) {
         /* (measurement, once in play: the largest free block, and all the free heap) */
         extern volatile uint32_t dc_heap_free_total;
+        heap_mark(6);
         dc_media_probe_heap();
         dc_heap_free_total = (uint32_t)mallinfo().fordblks;
     }
@@ -484,6 +500,7 @@ int main(int argc, char **argv) {
         }
     }
 #endif
+    heap_mark(0);
     dc_boot_stage = 1;
     dc_status("1/8 - loading core tables");
     const char *err = assets_load_pack("/cd/assets/core.assets");
@@ -494,6 +511,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    heap_mark(1);
     dc_boot_stage = 2;
     dc_status("2/8 - opening streamed media");
     if (dc_media_open("/cd/assets") != 0) {
@@ -522,6 +540,7 @@ int main(int argc, char **argv) {
     s32_board.controls_update = controls_with_script;
     s32_board.log = log_callback;
     s32_board.frame_timing = true;
+    heap_mark(2);
     dc_boot_stage = 3;
     dc_status("3/8 - resetting board");
     program_memories();    /* (the work RAM and the rest are the game's own from the start) */
@@ -552,6 +571,7 @@ int main(int argc, char **argv) {
     s32_workers_start(0);
 
     dc_media_probe_heap();
+    heap_mark(3);
     dc_boot_stage = 5;
     dc_status("5/8 - loading the samples");
     {
@@ -585,6 +605,7 @@ int main(int argc, char **argv) {
     real_time_passes = s32_board.time_passes;
     if (real_time_passes) s32_board.time_passes = timed_time_passes;
 
+    heap_mark(4);
     dc_boot_stage = 7;
     dc_status("7/8 - resetting game");
     program_reset();
@@ -602,6 +623,7 @@ int main(int argc, char **argv) {
     dc_status_off();    /* (the PowerVR owns the frame buffers from here) */
     dc_diag_start_watchdog();
 #endif
+    heap_mark(5);
     program_run();
     dc_media_close();
 
