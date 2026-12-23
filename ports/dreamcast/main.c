@@ -92,7 +92,6 @@ volatile uint32_t dc_heap_free_total;
 /* (measurement: the memory free at each step of the loading, then in play: in the heap, and all) */
 volatile uint32_t dc_heap_marks[16];
 #include <unistd.h>
-extern void *mm_sbrk(intptr_t);
 static void heap_mark(int at) {
     const uint32_t held = (uint32_t)mallinfo().fordblks;
     const uint32_t rest = 0x8d000000u - 65536u - (uint32_t)mm_sbrk(0);
