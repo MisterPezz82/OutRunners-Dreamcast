@@ -122,6 +122,7 @@ void assets_pack_expect(uint32_t maker)
 	expected_maker = maker;
 }
 
+#ifndef ASSETS_SAMPLES_ELSEWHERE    /* (a port with its media elsewhere has no whole pack to write) */
 const char *assets_pack_write(const char *path)
 {
 	FILE *output = fopen(path, "wb");
@@ -137,10 +138,10 @@ const char *assets_pack_write(const char *path)
 	}
 	return NULL;
 }
+#endif
 
-const char *assets_load_pack_bytes(const uint8_t *bytes, size_t size)
+static const char *load_pack(pack_reader reader, const uint8_t *bytes, size_t size)
 {
-	pack_reader reader = { bytes, bytes + size };
 	uint32_t version, tables, maker;
 
 	assets_problem[0] = 0;
@@ -156,21 +157,61 @@ const char *assets_load_pack_bytes(const uint8_t *bytes, size_t size)
 	return assets_finish();
 }
 
-const char *assets_load_pack(const char *path)
+const char *assets_load_pack_bytes(const uint8_t *bytes, size_t size)
+{
+	const pack_reader reader = { .at = bytes, .end = bytes + size };
+
+	return load_pack(reader, bytes, size);
+}
+
+/* A whole file into memory of its own, or NULL */
+static uint8_t *read_whole(const char *path, size_t *length)
 {
 	FILE *input = fopen(path, "rb");
 	long size;
-	uint8_t *bytes;
+	uint8_t *bytes = NULL;
 
 	if (!input)
-		return "the assets pack cannot be read";
+		return NULL;
 	setvbuf(input, NULL, _IONBF, 0);    /* (one read for the whole pack, not one a buffer) */
-	if (fseek(input, 0, SEEK_END) != 0 || (size = ftell(input)) <= 0 || fseek(input, 0, SEEK_SET) != 0
-		|| !(bytes = aligned_alloc(32, ((size_t)size + 31) & ~(size_t)31)) || fread(bytes, 1, (size_t)size, input) != (size_t)size)
+	if (fseek(input, 0, SEEK_END) == 0 && (size = ftell(input)) > 0 && fseek(input, 0, SEEK_SET) == 0
+		&& (bytes = aligned_alloc(32, ((size_t)size + 31) & ~(size_t)31)) != NULL)
 	{
-		fclose(input);
-		return "the assets pack cannot be read";
+		*length = (size_t)size;
+		if (fread(bytes, 1, (size_t)size, input) != (size_t)size)
+		{
+			free(bytes);
+			bytes = NULL;
+		}
 	}
 	fclose(input);
-	return assets_load_pack_bytes(bytes, (size_t)size);    /* (its bytes kept: the assets point into them) */
+	return bytes;
+}
+
+const char *assets_load_pack(const char *path)
+{
+	size_t size;
+	uint8_t *const bytes = read_whole(path, &size);    /* (kept: the assets point into them) */
+
+	if (!bytes)
+		return "the assets pack cannot be read";
+#ifdef ASSETS_LAYOUT_APART
+	{
+		char beside[256];
+		const char *const dot = strrchr(path, '.');
+		size_t layout_size;
+		uint8_t *layout;
+		const char *failed;
+
+		snprintf(beside, sizeof(beside), "%.*s.layout", (int)(dot ? (size_t)(dot - path) : strlen(path)), path);
+		if (!(layout = read_whole(beside, &layout_size)))
+			return "the assets' layout cannot be read";
+		failed = load_pack((pack_reader){ bytes, bytes + size, layout, layout + layout_size }, bytes, size);
+		assets_layout_done();
+		free(layout);
+		return failed;
+	}
+#else
+	return assets_load_pack_bytes(bytes, size);
+#endif
 }

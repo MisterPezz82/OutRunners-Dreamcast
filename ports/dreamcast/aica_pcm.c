@@ -1,17 +1,16 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * aica_pcm.c: the board's MultiPCM played by the Dreamcast's AICA.
- *
- * The emulated MultiPCM (runtime/src/multipcm.c) still takes every register write, so its voice state
- * (sample header, pitch, envelope, level, pan) is decoded exactly; samples are not synthesised there
- * (S32_SOUND_SILENT). After each write the voice is mirrored onto one of 28 AICA channels:
- *  - samples in the chip's fixed first MiB play from 4-bit ADPCM streams (aica_fixed.bin, one per
- *    sample start, made by tools/make_aica_pcm.py; looping restores the decoder state, PCMS 2);
- *  - samples in the two banked 512 KiB windows play as 8-bit from copies of the banked ROM pages, which
- *    are reloaded from pcm.bin when the game switches banks (rare: game start, race music, ending).
- * Conversions (see PVR-RENDERER-DESIGN.md "Audio"): level 0.375 dB steps on both chips; pan 3 dB steps;
- * envelope rate = MultiPCM effective rate (0-63) / 2; decay level x 2; pitch x 44642.86/44100.
- * Level glides are stepped once a frame. LFOs: lfo_reg.
+ * aica_pcm.c: the game's sampler (runtime/include/sound/sampler.h) on the Dreamcast's AICA, in place of
+ * runtime/src/sampler.c. The sound layer (runtime/src/sound_layer.c, built with SOUND_SAMPLER_PLAYS) plays the
+ * sound program's notes on it; each of its 32 voices has an AICA channel of its own:
+ *  - the sounds of both screens play from 4-bit ADPCM streams (aica_fixed.bin, one per sample start, made by
+ *    tools/dreamcast/make_aica_pcm.py; looping restores the decoder state, PCMS 2);
+ *  - a screen's own sounds, of the group of samples its sound set picks, play as 8-bit from a copy of the group
+ *    (512 KiB, one for each screen), loaded from pcm.bin when the set changes (rare: game start, race music,
+ *    ending).
+ * Conversions (see PVR-RENDERER-DESIGN.md "Audio"): level 0.375 dB steps on both; envelope rate = the
+ * sampler's speed (0-63) / 2; decay level x 2; pitch x 44642.86/44100. Level glides are stepped once a frame.
+ * A sample's 'data' is its place, not a pointer (ASSETS_SAMPLES_ELSEWHERE: game/assets.h).
  */
 #include "aica_pcm.h"
 #include "page_cache.h"
@@ -20,24 +19,41 @@
 #include <dc/sound/sfxmgr.h>
 #include <dc/spu.h>
 #include <dc/g2bus.h>
-#include <s32/machine.h>
-#include <s32/multipcm.h>
+#include <game/assets.h>
+#include <sound/sampler.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
 #define CHAN_BASE 0xa0700000u
-#define VOICES MULTIPCM_VOICES
+#define VOICES SAMPLER_VOICES
 #define PAGE (512u * 1024u)
+#define FIRST_CAR_VOICE 0x1Bu    /* the tyres' and the engines' voices, 1B-1E (sound_layer.c): never music */
 
 typedef struct { uint32_t chip, offset, samples; } stream_entry;
+
+/* what the sound layer set of a voice */
+static struct
+{
+	const sampler_sample *sample;
+	uint16_t pitch;
+	uint8_t side;              /* sampler_side */
+	uint8_t level;             /* where its level goes (0 the loudest, 127) */
+	uint8_t wave_speed, vibrato, tremolo;
+	bool middle, muted;        /* 2 PLAYERS' music: player 1's in the middle, player 2's not heard */
+	bool restart;              /* a new sample under a sounding note: started with it at the next start or frame */
+} voices[VOICES];
+static uint8_t gain_steps[VOICES];           /* OPTIONS > SOUND's mix: steps of level added, 0x80 on none; 0xff silent */
+static bool sides_joined = true;             /* one player: both speakers have both sides */
+extern bool sound_note_is_music;             /* (src/sound/midi.c: the note being started) */
 
 static stream_entry *streams;
 static int stream_count;
 static uint32_t fixed_base;                  /* sound RAM offset of aica_fixed.bin */
 static uint32_t window_base[2];              /* the banked windows' page copies */
 static int window_page[2] = { -1, -1 };
+static uint8_t wanted_page[2] = { 2, 3 };    /* the group each screen's sound set picks (sampler_sets) */
 static int chan[VOICES];
 static uint32_t reg0[VOICES];                /* each channel's register 0 as last written */
 static int playing_window[VOICES];           /* -1 fixed, 0/1 window */
@@ -105,6 +121,8 @@ int dc_aica_pcm_start(const char *folder)
 		if (chan[v] < 0) return -6;
 		reg0[v] = 0;
 		playing_window[v] = -1;
+		if (gain_steps[v] == 0) gain_steps[v] = 0x80;
+		voices[v].side = SAMPLER_NO_SIDE;
 	}
 	snprintf(pcm_path, sizeof(pcm_path), "%s/pcm.bin", folder);
 	dc_aica_stats[5] = 0;    /* (sound RAM left after loading: 548384 bytes; slot now the slowest window copy) */
@@ -121,7 +139,7 @@ static void key_off(int v, bool immediate)
 	reg_write(ch, 0x00, reg0[v] | 0x8000u);
 }
 
-/* The window page the game's bank register selects, copied to sound RAM a 32 KiB piece a frame (a whole
+/* The group of samples a screen's sound set picks, copied to sound RAM a 32 KiB piece a frame (a whole
    512 KiB page at once stalled the game for seconds): true once it is all there. Notes on a window still
    loading are left silent. */
 static dc_page_cache *pcm_pages;    /* pcm.bin, 32 KiB pages read by a loader thread */
@@ -133,7 +151,7 @@ int dc_aica_window_state(int window) { return window_page[window] >= 0 ? window_
 
 static bool ensure_page(int window)
 {
-	const int page = window == 0 ? (s32_board.pcm_bank & 7) : ((s32_board.pcm_bank >> 3) & 7);
+	const int page = wanted_page[window];
 	if (window_page[window] == page)
 		return true;
 	if (window_loading[window] != page)
@@ -185,96 +203,67 @@ static const stream_entry *find_stream(uint32_t chip)
 	return NULL;
 }
 
-static uint32_t pitch_reg(const multipcm_voice *voice)
+/* A pitch (sound/sampler.h: the octave in its high 4 bits, the step in the 10 below them) plays
+   2^(octave - 1) * (1024 + step) / 1024 samples a sample at 10 MHz / 224; the AICA 2^OCT * (1024 + FNS) / 1024
+   at 44100 Hz. In whole numbers: 44642.86 / 44100 is 66343 / 65536 */
+static uint32_t pitch_reg(uint16_t pitch)
 {
-	/* the MultiPCM plays (1 + pitch/1024) * 2^(octave - 1) samples a sample at 10 MHz / 224; the AICA
-	   (1 + FNS/1024) * 2^OCT at 44100 Hz */
-	int octave = voice->octave & 0xf;
-	if (octave & 8) octave -= 16;
-	double ratio = (1.0 + voice->pitch / 1024.0) * ldexp(1.0, octave - 1) * (10000000.0 / 224.0) / 44100.0;
-	int oct = (int)floor(log2(ratio));
-	if (oct < -8) oct = -8;
-	if (oct > 7) oct = 7;
-	int fns = (int)lround((ratio / ldexp(1.0, oct) - 1.0) * 1024.0);
-	if (fns < 0) fns = 0;
-	if (fns > 1023) fns = 1023;
-	return (uint32_t)(oct & 0xf) << 11 | (uint32_t)fns;
+	int octave = ((int16_t)pitch >> 12) - 1;
+	uint32_t rate = (1024u + ((pitch >> 2) & 0x3ffu)) * 66343u;    /* (1024 is 1 << 26) */
+	if (rate >= 1u << 27) { rate >>= 1; octave++; }
+	uint32_t fns = ((rate + 0x8000u) >> 16) - 1024u;
+	if (fns > 1023u) fns = 1023u;
+	if (octave < -8) octave = -8;
+	return ((uint32_t)octave & 0xfu) << 11 | fns;
 }
 
-/* the MultiPCM's envelope rate (envelope_calc, get_rate: 0-63) as an AICA 5-bit rate */
-static uint32_t rate_reg(const multipcm_voice *voice, int value)
+/* The sampler's envelope speed (0-63: envelope_speed in runtime/src/sampler.c) as an AICA 5-bit rate */
+static uint32_t rate_reg(int v, int value)
 {
 	if (value == 0) return 0;
 	if (value == 0xf) return 0x1f;
-	int octave = voice->octave & 0xf;
-	if (octave & 8) octave -= 16;
-	const int scale = voice->key_rate_scale != 0xf ? (octave + voice->key_rate_scale) * 2 + ((voice->pitch >> 9) & 1) : 0;
-	int r = 4 * value + scale;
+	const uint16_t pitch = voices[v].pitch;
+	const int scaling = voices[v].sample->key_scaling;
+	const int faster = scaling == 0xf ? 0 : (((int16_t)pitch >> 12) + scaling) * 2 + ((pitch >> 11) & 1);
+	int r = 4 * value + faster;
 	r = r < 0 ? 0 : (r > 0x3f ? 0x3f : r);
 	return (uint32_t)(r >> 1);
 }
 
-/* The MultiPCM's LFO (vibrato and tremolo, from the sample's header or the program) as the AICA's: both
-   chips' waves are triangles; the frequency (0.17-7.1 Hz) to the AICA's nearest (LFOF), the pitch depth
-   (3.4-79 cents) to the nearest PLFOS (7-55 cents), the amplitude depth (0.4-24 dB) as ALFOS (the same
-   steps). (About half the notes a race plays use them.) */
-static uint32_t lfo_reg(const multipcm_voice *voice)
+/* The vibrato and tremolo as the AICA's LFO: both waves are triangles; the speed (0.17-7.1 Hz) to the AICA's
+   nearest (LFOF), the pitch depth (3.4-79 cents) to the nearest PLFOS (7-55 cents), the amplitude depth
+   (0.4-24 dB) as ALFOS (the same steps). (About half the notes a race plays use them.) */
+static uint32_t lfo_reg(int v)
 {
 	static const uint8_t lfof[8] = { 0, 14, 17, 18, 19, 20, 20, 21 };
 	static const uint8_t plfos[8] = { 0, 1, 1, 1, 2, 2, 3, 4 };
-	const uint32_t vib = voice->vibrato & 7, trem = voice->tremolo & 7;
+	const uint32_t vib = voices[v].vibrato, trem = voices[v].tremolo;
 	if (!vib && !trem) return 0;
-	return (uint32_t)lfof[voice->lfo_frequency & 7] << 10 | 2u << 8 | (uint32_t)plfos[vib] << 5 | 2u << 3 | trem;
+	return (uint32_t)lfof[voices[v].wave_speed] << 10 | 2u << 8 | (uint32_t)plfos[vib] << 5 | 2u << 3 | trem;
 }
 
-/* The board is two cabinets with one sound board: the program pans each cabinet's sounds hard to one
-   output (left for one seat, right for the other), so with one console and one player a race's music
-   came from one speaker. As the PC port does (sound_chips_join_sides), both sides go to both speakers:
-   every voice is centred. DC_AICA_CABINET_PAN: the board's own panning. */
-bool dc_aica_cabinet_pan;    /* (2 PLAYERS: each seat's sound on its own side) */
-static uint32_t pan_reg(const multipcm_voice *voice)
+/* The board is two cabinets with one sound board: each cabinet's sounds come from one side, so with one
+   player a race's music would come from one speaker. As on the PC (sampler_join_sides) both sides go to both
+   speakers: every voice is centred. 2 PLAYERS: each seat's sounds wholly on its own speaker (the AICA's
+   DIPAN 1F the left alone, 0F the right alone, as KOS's AICA_PAN), the music in the middle */
+static uint32_t pan_reg(int v)
 {
-#ifndef DC_AICA_CABINET_PAN
-	if (!dc_aica_cabinet_pan)
-		return 0;
-#endif
-	const int pan = (int)(voice->pan & 0xf);
-	if (pan == 0) return 0;
-#ifndef DC_AICA_CABINET_PAN
-	/* 2 PLAYERS: screen 1's sounds (pan 1-7) wholly on the left speaker, screen 2's (9-F) on the right
-	   (the AICA's DIPAN 1F the left alone, 0F the right alone, as KOS's AICA_PAN); the music, keyed on in
-	   the middle (sound_seats_split), stays there */
-	return pan < 8 ? 0x1f : 0x0f;
-#endif
-	if (pan < 8) return (pan & 7) == 7 ? 0x0f : (uint32_t)pan * 1u;          /* left quieter */
-	return (pan & 7) == 1 ? 0x1f : 0x10u | (uint32_t)(16 - pan);              /* right quieter */
+	if (sides_joined || voices[v].middle || voices[v].side == SAMPLER_NO_SIDE) return 0;
+	return voices[v].side == SAMPLER_LEFT ? 0x1f : 0x0f;
 }
 
 /* OPTIONS > VOLUME (0-10, 5 the game's own) as steps of the AICA's level (0.375 dB each: the PC port's
    volume / 5 of the mix), and the pause's silence */
 static int volume_steps;
 static bool volume_mute, paused_mute;
-static bool pan_silent[VOICES];
-
-static int category_steps[MULTIPCM_CATEGORIES];    /* (SOUND's mix: steps of level added; 0xff none) */
-static uint8_t voice_category[VOICES];
 
 static void send_level(int v)
 {
-	const int cat_steps = category_steps[voice_category[v] % MULTIPCM_CATEGORIES];
-	int level = tl_now[v] + volume_steps + (cat_steps == 0xff ? 0 : cat_steps);
-	if (cat_steps == 0xff) level = 0xff;
+	int level = tl_now[v] + volume_steps + (int)gain_steps[v] - 0x80;
 	level = level < 0 ? 0 : (level > 0xff ? 0xff : level);
-	if (pan_silent[v] || volume_mute || paused_mute) level = 0xff;
+	if (gain_steps[v] == 0xff || voices[v].side == SAMPLER_NO_SIDE || voices[v].muted || volume_mute || paused_mute)
+		level = 0xff;
 	reg_write(chan[v], 0x28, (uint32_t)level << 8 | 0x24);    /* TL, filter off (as KOS's driver sets it) */
-}
-
-static void write_level(int v, int tl, const multipcm_voice *voice)
-{
-	tl_now[v] = tl;
-	voice_category[v] = voice->category;
-	pan_silent[v] = (voice->pan & 0xf) == 8;    /* (pan 8 silences both sides) */
-	send_level(v);
 }
 
 void dc_aica_set_volume(int volume)
@@ -286,33 +275,24 @@ void dc_aica_set_volume(int volume)
 	if (ready) for (int v = 0; v < VOICES; v++) send_level(v);
 }
 
-void dc_aica_set_category_gains(const int32_t gains[MULTIPCM_CATEGORIES])
-{
-	bool changed = false;
-	for (int c = 0; c < MULTIPCM_CATEGORIES; c++)
-	{
-		/* (the gain as attenuation in the level's 0.375 dB steps: 512, twice, -16; 128, half, +16; 0 silent) */
-		const int steps = gains[c] <= 0 ? 0xff : (int)lroundf(-20.0f * log10f((float)gains[c] / 256.0f) / 0.375f);
-		changed |= steps != category_steps[c];
-		category_steps[c] = steps;
-	}
-	if (ready && changed) for (int v = 0; v < VOICES; v++) send_level(v);
-}
-
 void dc_aica_pause(bool paused)
 {
 	paused_mute = paused;
 	if (ready) for (int v = 0; v < VOICES; v++) send_level(v);
 }
 
-static void key_on(int v, const multipcm_voice *voice)
+static void key_on(int v)
 {
 	const int ch = chan[v];
+	const sampler_sample *sample = voices[v].sample;
 	uint32_t sa, format;
-	const uint32_t start = voice->start & 0x1fffff;
-	if (start < 0x100000)
+
+	voices[v].restart = false;
+	if (!sample) return;
+	const uint32_t place = (uint32_t)(uintptr_t)sample->data & ASSETS_SAMPLE_PLACE;
+	if ((uint32_t)(uintptr_t)sample->data & ASSETS_SAMPLE_BOTH)
 	{
-		const stream_entry *e = find_stream(start);
+		const stream_entry *e = find_stream(place);
 		if (!e) { dc_aica_stats[1]++; return; }
 		sa = fixed_base + e->offset;
 		format = 2;                       /* ADPCM */
@@ -320,81 +300,177 @@ static void key_on(int v, const multipcm_voice *voice)
 	}
 	else
 	{
-		const int window = start >= 0x180000 ? 1 : 0;
-		if (!ensure_page(window)) { dc_aica_stats[1]++; return; }    /* (still loading: silent) */
-		sa = window_base[window] + (start & 0x7ffffu);
+		/* (the group's copy: the voice's screen's first, as both screens may have picked it) */
+		const int page = (int)(place / PAGE), own = voices[v].side == SAMPLER_RIGHT;
+		const int window = wanted_page[own] == page ? own : (wanted_page[!own] == page ? !own : -1);
+		if (window < 0 || !ensure_page(window)) { dc_aica_stats[1]++; return; }    /* (still loading: silent) */
+		sa = window_base[window] + place % PAGE;
 		format = 1;                       /* 8-bit */
 		playing_window[v] = window;
 	}
-	uint32_t end = voice->end > 0xffff ? 0xffff : voice->end;
-	uint32_t loop = voice->loop < end ? voice->loop : 0;
+	const uint32_t end = sample->length > 0xffff ? 0xffff : sample->length;
+	const uint32_t loop = sample->loop < end ? sample->loop : 0;
 	key_off(v, true);
 	reg_write(ch, 0x04, sa & 0xffff);
 	reg_write(ch, 0x08, loop);
 	reg_write(ch, 0x0c, end);
-	reg_write(ch, 0x10, rate_reg(voice, voice->decay2_reg) << 11 | rate_reg(voice, voice->decay1_reg) << 6 |
-		rate_reg(voice, voice->attack_reg));
-	reg_write(ch, 0x14, 0xfu << 10 | (uint32_t)(voice->decay_level_reg * 2) << 5 | rate_reg(voice, voice->release_reg));
-	reg_write(ch, 0x18, pitch_reg(voice));
-	reg_write(ch, 0x1c, lfo_reg(voice));
+	reg_write(ch, 0x10, rate_reg(v, sample->fade) << 11 | rate_reg(v, sample->decay) << 6 | rate_reg(v, sample->attack));
+	reg_write(ch, 0x14, 0xfu << 10 | (uint32_t)(sample->sustain * 2) << 5 | rate_reg(v, sample->release));
+	reg_write(ch, 0x18, pitch_reg(voices[v].pitch));
+	reg_write(ch, 0x1c, lfo_reg(v));
 	reg_write(ch, 0x20, 0);
-	reg_write(ch, 0x24, 0xfu << 8 | pan_reg(voice));
-	write_level(v, (int)voice->dest_total_level, voice);
+	reg_write(ch, 0x24, 0xfu << 8 | pan_reg(v));
+	tl_now[v] = voices[v].level;
+	send_level(v);
 	reg0[v] = 0x4000u | 0x0200u | format << 7 | (sa >> 16 & 0x7f);    /* key on, loop, format, address */
 	reg_write(ch, 0x00, reg0[v] | 0x8000u);
 	dc_aica_stats[0]++;
 }
 
-void dc_aica_pcm_written(const multipcm *chip, int offset, uint8_t data)
+/* ---- what the sound layer sets (sound/sampler.h) ---- */
+
+void sampler_set_side(unsigned v, sampler_side side)
 {
-	(void)data;
-	if (!ready || offset != 0 || chip->current_voice < 0 || chip->current_voice >= VOICES)
-		return;
-	const int v = chip->current_voice;
-	const multipcm_voice *voice = &chip->voices[v];
-	switch (chip->address)
+	const bool music = !sides_joined && v < FIRST_CAR_VOICE && sound_note_is_music;
+
+	voices[v].side = (uint8_t)side;
+	voices[v].middle = music && side == SAMPLER_LEFT;
+	voices[v].muted = music && side == SAMPLER_RIGHT;
+	if (!ready) return;
+	reg_write(chan[v], 0x24, 0xfu << 8 | pan_reg((int)v));
+	send_level((int)v);
+}
+
+void sampler_set_pitch(unsigned v, uint16_t pitch)
+{
+	voices[v].pitch = pitch;
+	if (ready) reg_write(chan[v], 0x18, pitch_reg(pitch));
+}
+
+void sampler_set_sample(unsigned v, const sampler_sample *sample)
+{
+	voices[v].sample = sample;
+	if (!sample) return;
+	sampler_vibrato(v, sample->vibrato);
+	sampler_tremolo(v, sample->tremolo);
+	/* (a sounding note starts again with it: at sampler_start, which a new note calls next, or at the frame's
+	   end, the engine's change of sample) */
+	voices[v].restart = ready && (reg0[v] & 0x4000u) != 0;
+}
+
+void sampler_swap_sample(unsigned v, const sampler_sample *sample)
+{
+	voices[v].sample = sample;
+}
+
+/* The screens' sound sets: the groups' copies follow them (ensure_page: the notes on a group that leaves stop) */
+void sampler_sets(uint8_t screen_1, uint8_t screen_2)
+{
+	wanted_page[0] = screen_1;
+	wanted_page[1] = screen_2;
+	if (!ready) return;
+	(void)ensure_page(0);
+	(void)ensure_page(1);
+}
+
+void sampler_glide_level(unsigned v, uint8_t level)
+{
+	voices[v].level = level;    /* (stepped each frame) */
+}
+
+void sampler_set_level(unsigned v, uint8_t level)
+{
+	voices[v].level = level;
+	tl_now[v] = level;
+	if (ready) send_level((int)v);
+}
+
+/* (heard from the voice's next start) */
+void sampler_vibrato(unsigned v, uint8_t speed_and_depth)
+{
+	voices[v].wave_speed = (speed_and_depth >> 3) & 7;
+	voices[v].vibrato = speed_and_depth & 7;
+}
+
+void sampler_tremolo(unsigned v, uint8_t depth)
+{
+	voices[v].tremolo = depth & 7;
+}
+
+void sampler_start(unsigned v)
+{
+	if (ready) key_on((int)v);
+}
+
+void sampler_stop(unsigned v)
+{
+	voices[v].restart = false;
+	if (ready && (reg0[v] & 0x4000u))
+		key_off((int)v, !voices[v].sample || voices[v].sample->release == 0xf);
+}
+
+void sampler_set_gain(unsigned v, int32_t gain)
+{
+	/* (the gain as attenuation in the level's 0.375 dB steps: 512, twice, -16; 128, half, +16; 0 silent. The mix
+	   has a few gains alone: each worked out once) */
+	static struct { int32_t gain; uint8_t steps; } known[8] = { { 256, 0x80 } };
+	static unsigned next = 1;
+	uint8_t steps = 0;
+	unsigned at = 0;
+
+	while (at < 8 && (known[at].steps == 0 || known[at].gain != gain)) at++;
+	if (at < 8)
+		steps = known[at].steps;
+	else
 	{
-		case 0:    /* pan */
-			reg_write(chan[v], 0x24, 0xfu << 8 | pan_reg(voice));
-			write_level(v, tl_now[v], voice);
-			break;
-		case 1:    /* a new sample: restarts a sounding voice */
-			if (voice->playing && (reg0[v] & 0x4000u)) key_on(v, voice);
-			break;
-		case 2:
-		case 3:
-			reg_write(chan[v], 0x18, pitch_reg(voice));
-			break;
-		case 4:
-			if (data & 0x80) key_on(v, voice);
-			else if (reg0[v] & 0x4000u) key_off(v, voice->release_reg == 0xf);
-			break;
-		case 5:    /* a level: set at once, or glided to (stepped each frame) */
-			if (data & 1) write_level(v, (int)voice->dest_total_level, voice);
-			break;
-		default:   /* 6-10: LFOs and envelope take effect at the next key on */
-			break;
+		int most = gain <= 0 ? 0xff : 0x80 + (int)lroundf(-20.0f * log10f((float)gain / 256.0f) / 0.375f);
+		if (gain > 0) most = most < 1 ? 1 : (most > 0xfe ? 0xfe : most);
+		steps = (uint8_t)most;
+		known[next].gain = gain;
+		known[next].steps = steps;
+		next = next == 7 ? 1 : next + 1;
+	}
+	if (gain_steps[v] == steps) return;
+	gain_steps[v] = steps;
+	if (ready) send_level((int)v);
+}
+
+void sampler_join_sides(bool joined)
+{
+	if (sides_joined == joined) return;
+	sides_joined = joined;
+	for (int v = 0; v < VOICES; v++)
+	{
+		if (joined) voices[v].middle = voices[v].muted = false;
+		if (!ready) continue;
+		reg_write(chan[v], 0x24, 0xfu << 8 | pan_reg(v));
+		send_level(v);
 	}
 }
 
-void dc_aica_pcm_frame(const multipcm *chip)
+void sampler_render(int32_t *samples, size_t count)
+{
+	memset(samples, 0, count * 2 * sizeof(*samples));    /* (the AICA sounds by itself) */
+}
+
+void dc_aica_pcm_frame(void)
 {
 	if (!ready) return;
 	int sounding = 0;
 	for (int v = 0; v < VOICES; v++)
 	{
-		const multipcm_voice *voice = &chip->voices[v];
+		if (voices[v].restart) key_on(v);
 		sounding += (reg0[v] & 0x4000u) != 0;
-		const int dest = (int)voice->dest_total_level;
-		if (tl_now[v] == dest) continue;
-		/* the MultiPCM glides the full 128 steps in 78.2 ms down, twice that up: per 1/60 s */
+		const int dest = voices[v].level;
 		int t = tl_now[v];
+		if (t == dest) continue;
+		/* the sampler glides the full 128 steps in 78.2 ms up to louder, twice that down: per 1/60 s */
 		t = dest < t ? (t - 27 < dest ? dest : t - 27) : (t + 14 > dest ? dest : t + 14);
-		write_level(v, t, voice);
+		tl_now[v] = t;
+		send_level(v);
 		dc_aica_stats[3]++;
 	}
 	dc_aica_stats[6] = (uint32_t)sounding;
-	/* windows follow the bank register even between key-ons */
 	/* (finished pieces into the cache each frame: one nobody asks for again would hold the loader) */
 	if (pcm_pages) dc_cache_pump(pcm_pages);
 	(void)ensure_page(0);

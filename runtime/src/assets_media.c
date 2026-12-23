@@ -79,6 +79,7 @@ static char *next_text_line(char **at)
 
 /* ---- the tilesets ---- */
 
+#ifndef ASSETS_SAMPLES_ELSEWHERE    /* (with the samples a port keeps the graphics elsewhere too: no tile is in its pack) */
 static const uint8_t *tile_pens[TILE_COUNT];
 
 int assets_read_tilesets(const char *folder)
@@ -169,6 +170,7 @@ int assets_read_tilesets(const char *folder)
 	}
 	return 1;
 }
+#endif
 
 /* ---- the sprite sheets ---- */
 
@@ -411,10 +413,16 @@ int assets_read_sprites(const char *folder)
 
 /* ---- the samples ---- */
 
+#define WAV_NAME_ROOM 128
+
 /* A WAV, read once */
 typedef struct
 {
-	char name[128];
+#ifdef ASSETS_SAMPLES_ELSEWHERE
+	const char *name;    /* (in the pack) */
+#else
+	char name[WAV_NAME_ROOM];
+#endif
 	int8_t *values;
 	uint32_t length;
 } wav_sample;
@@ -440,6 +448,7 @@ static struct
 	bool both;
 } sounds[SOUNDS];
 
+#ifndef ASSETS_SAMPLES_ELSEWHERE    /* (what reads the assets' folder: a port with its samples elsewhere has a pack) */
 /* A WAV's samples as signed bytes (the WAV's unsigned 8 bits, or the top of its 16): NULL when it is no mono
    PCM WAV */
 static int8_t *read_wav(const char *path, uint32_t *length)
@@ -691,7 +700,9 @@ int assets_read_samples(const char *folder)
 	free(list);
 	return read;
 }
+#endif
 
+#ifndef ASSETS_SAMPLES_ELSEWHERE
 /* 'count' values from 'place' on: the samples that lie there, silence between them */
 static void copy_group_samples(int8_t *values, uint32_t place, uint32_t count)
 {
@@ -707,10 +718,24 @@ static void copy_group_samples(int8_t *values, uint32_t place, uint32_t count)
 			memcpy(values + (from - place), wav->values + (from - first), to - from);
 	}
 }
+#endif
 
 const sampler_sample *assets_sample(unsigned number, unsigned group)
 {
 	static sampler_sample *made[SOUNDS][SAMPLE_GROUPS];
+#ifdef ASSETS_SAMPLES_ELSEWHERE
+	/* (a port whose sound hardware keeps the samples, the Dreamcast: the sound's fields, and in place of its values
+	   where they are, game/assets.h's ASSETS_SAMPLE_PLACE) */
+	const uint32_t place = sounds[number % SOUNDS].place
+		+ (sounds[number % SOUNDS].both ? 0 : group % SAMPLE_GROUPS * GROUP_SIZE);
+	sampler_sample **const kept = &made[number % SOUNDS][sounds[number % SOUNDS].both ? 0 : group % SAMPLE_GROUPS];
+
+	if (*kept || sounds[number % SOUNDS].fields.length == 0 || !(*kept = malloc(sizeof(**kept))))
+		return *kept;
+	**kept = sounds[number % SOUNDS].fields;
+	(*kept)->data = (const int8_t *)(uintptr_t)(place | (sounds[number % SOUNDS].both ? ASSETS_SAMPLE_BOTH : 0u));
+	return *kept;
+#else
 	sampler_sample **const found = &made[number % SOUNDS][group % SAMPLE_GROUPS];
 	const uint32_t length = sounds[number % SOUNDS].fields.length;
 	int8_t *values;
@@ -727,6 +752,7 @@ const sampler_sample *assets_sample(unsigned number, unsigned group)
 	**found = sounds[number % SOUNDS].fields;
 	(*found)->data = values;
 	return *found;
+#endif
 }
 
 const char *assets_sample_name(unsigned number, unsigned group)
@@ -753,6 +779,7 @@ const char *assets_sample_name(unsigned number, unsigned group)
 
 /* ---- the pack's part ---- */
 
+#ifndef ASSETS_SAMPLES_ELSEWHERE
 int assets_pack_write_media(FILE *output)
 {
 	uint8_t present[TILE_COUNT / 8] = { 0 };
@@ -798,6 +825,7 @@ int assets_pack_write_media(FILE *output)
 	}
 	return written;
 }
+#endif
 
 int assets_pack_read_media(pack_reader *reader)
 {
@@ -806,6 +834,7 @@ int assets_pack_read_media(pack_reader *reader)
 
 	if (!present)
 		return 0;
+#ifndef ASSETS_SAMPLES_ELSEWHERE
 	for (uint32_t tile = 0; tile < TILE_COUNT; tile++)
 		if ((present[tile / 8] >> (tile % 8)) & 1u)
 		{
@@ -814,6 +843,7 @@ int assets_pack_read_media(pack_reader *reader)
 		}
 		else
 			tile_pens[tile] = NULL;
+#endif
 	if (!pack_get32(reader, &count) || !(sprite_blocks = calloc(count ? count : 1, sizeof(*sprite_blocks))))
 		return 0;
 	sprite_block_count = count;
@@ -834,13 +864,20 @@ int assets_pack_read_media(pack_reader *reader)
 	wav_count = count;
 	for (uint32_t wav = 0; wav < count; wav++)
 	{
-		const uint8_t *name = pack_get_bytes(reader, sizeof(wavs[wav].name));
+		const uint8_t *name = pack_get_bytes(reader, WAV_NAME_ROOM);
 
-		if (!name || !pack_get32(reader, &wavs[wav].length)
-			|| !(wavs[wav].values = (int8_t *)(uintptr_t)pack_get_bytes(reader, wavs[wav].length)))
+		if (!name || !pack_get32(reader, &wavs[wav].length))
 			return 0;
+#ifndef ASSETS_SAMPLES_ELSEWHERE    /* (else the pack has the names and lengths alone: tools/dreamcast/split_pack.py) */
+		if (!(wavs[wav].values = (int8_t *)(uintptr_t)pack_get_bytes(reader, wavs[wav].length)))
+			return 0;
+#endif
+#ifdef ASSETS_SAMPLES_ELSEWHERE
+		wavs[wav].name = (const char *)name;    /* (with zeros after it: assets_pack_write_media) */
+#else
 		memcpy(wavs[wav].name, name, sizeof(wavs[wav].name));
 		wavs[wav].name[sizeof(wavs[wav].name) - 1] = 0;
+#endif
 	}
 	if (!pack_get32(reader, &count) || !(group_samples = calloc(count ? count : 1, sizeof(*group_samples))))
 		return 0;
@@ -881,7 +918,9 @@ const s32_graphics *assets_graphics(void)
 {
 	static s32_graphics graphics;
 
+#ifndef ASSETS_SAMPLES_ELSEWHERE
 	graphics.tile_pens = tile_pens;
+#endif
 	graphics.tile_count = TILE_COUNT;
 	graphics.sprite_word = sprite_word;
 	graphics.sprite_banks = 4;

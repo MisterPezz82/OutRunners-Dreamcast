@@ -791,10 +791,14 @@ void s32_init(const uint8_t *program)
 	const bool frame_timing = s32_board.frame_timing;
 	const uint8_t *(*program_at)(uint32_t) = s32_board.program_at;
 	/* the work RAM: the world a program keeps its state in (the decompiled game's), or the board's own */
+#ifdef S32_MEMORIES_GIVEN    /* (a port short of memory gives the game's from the start: program_memories) */
+	uint8_t *const own_work_ram = NULL, *const own_shared_ram = NULL, *const own_comm_ram = NULL;
+#else
 	static uint8_t own_work_ram[S32_WORK_RAM_SIZE];
+	static uint8_t own_shared_ram[S32_SHARED_RAM_SIZE], own_comm_ram[S32_COMM_RAM_SIZE];
+#endif
 	uint8_t *work_ram = s32_board.work_ram ? s32_board.work_ram : own_work_ram;
 	/* the RAM the sound program shares and the link board's memory: the layers' of the decompiled game, or the board's */
-	static uint8_t own_shared_ram[S32_SHARED_RAM_SIZE], own_comm_ram[S32_COMM_RAM_SIZE];
 	uint8_t *shared_ram = s32_board.shared_ram ? s32_board.shared_ram : own_shared_ram;
 	uint8_t *comm_ram = s32_board.comm_ram ? s32_board.comm_ram : own_comm_ram;
 

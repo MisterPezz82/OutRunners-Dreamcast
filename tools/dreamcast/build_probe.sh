@@ -13,15 +13,17 @@ esac
 EXTRA=()
 if [[ "$TOOL" == splash-frames ]]; then
     SOURCES=("ports/headless/main.c" "ports/dreamcast/pvr/drawlist.c" "ports/dreamcast/pvr/render_emit.c" "tools/dreamcast/drawlist_check.c")
-    EXTRA=(-DDL_CHECK -I src/sound)
+    EXTRA=(-DDL_CHECK)
 else
     SOURCES=("$ENTRY" "ports/dreamcast/page_cache.c" "ports/dreamcast/stream_media.c")
 fi
 for f in src/*.c src/*/*.c; do
     [[ -f "$f" ]] && SOURCES+=("$f")
 done
-for f in runtime/src/machine.c runtime/src/io.c runtime/src/script.c runtime/src/sound.c runtime/src/ym3438.c runtime/src/memory_census.c runtime/src/tasks.c runtime/src/video.c runtime/src/workers.c runtime/src/multipcm.c runtime/src/sound_chips.c runtime/src/sound_cpu.c runtime/src/game.c runtime/src/assets.c runtime/src/assets_media.c runtime/src/assets_midi.c runtime/src/assets_pack.c runtime/src/json.c runtime/src/png.c runtime/src/inflate.c; do
-    [[ -f "$f" ]] && SOURCES+=("$f")
+for f in machine io script memory_census tasks video workers video_layer sound_program sound_schedule sound_requests \
+         sound_layer sampler game game_sound game_tests video_devices devices layer_memories assets assets_media assets_midi \
+         assets_pack json png inflate; do
+    SOURCES+=("runtime/src/$f.c")
 done
-cc -O2 -std=gnu11 -fno-strict-aliasing -Wno-stringop-overflow "${EXTRA[@]}" -I runtime/include -I src -o "build/dreamcast-host/$TOOL" "${SOURCES[@]}" -lm -pthread
+cc -O2 -std=gnu11 -fno-strict-aliasing -Wno-stringop-overflow "${EXTRA[@]}" -I runtime/include -I src -I src/sound -o "build/dreamcast-host/$TOOL" "${SOURCES[@]}" -lm -pthread
 echo "build/dreamcast-host/$TOOL"

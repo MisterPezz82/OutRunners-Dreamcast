@@ -646,7 +646,7 @@ static int fastest(void)
 #ifdef ORUNNERS_GHOST_PACKED
 void console_ghost_start(void)
 {
-	const uint32_t record = race_copy_offsets[GHOST_PLAYER] + GAME_VARIABLES;
+	const uint32_t record = address_of(&game->race_copies[GHOST_PLAYER]);
 
 #ifdef ORUNNERS_GHOST_TEST
 	/* (host checks: a ghost file of the unpacked build's, packed as the race's best before its first race) */
@@ -730,8 +730,8 @@ void console_ghost_start(void)
 
 void console_ghost_frame(void)
 {
-	const uint32_t own = screen->race_copy;
-	const uint32_t record = race_copy_offsets[GHOST_PLAYER] + GAME_VARIABLES;
+	const uint32_t own = address_of(host_of(screen)->race_copy);
+	const uint32_t record = address_of(&game->race_copies[GHOST_PLAYER]);
 
 	if (screen->game_mode != GAME_MODE_PLAY)
 		return;

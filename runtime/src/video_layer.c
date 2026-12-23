@@ -17,6 +17,14 @@
 
 #include "video/layer.h"
 
+#ifdef VIDEO_LAYER_ON_BOARD
+
+/* (the layer's memories are the board's: nothing to hand over) */
+void video_layer_start(void) {}
+void video_layer_show(void) {}
+
+#else
+
 struct video_layer video_layer;
 
 /* (the text layer's cells, 31F000-31FEFF: the layer keeps them as struct text_cell (step 9 t9h), the board's memory as
@@ -69,3 +77,5 @@ void video_layer_show(void)
 		memcpy(&s32_board.video_ram[TEXT_PLACE + number * 2u], &word, sizeof word);
 	}
 }
+
+#endif

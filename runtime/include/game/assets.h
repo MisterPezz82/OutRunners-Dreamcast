@@ -268,6 +268,10 @@ const s32_graphics *assets_graphics(void);
 /* The sound 'number' (0-1FF) with the samples of 'group' (0-7), for the game's sampler (sound_source's): NULL when
    there is none */
 const struct sampler_sample *assets_sample(unsigned number, unsigned group);
+/* (in a build with ASSETS_SAMPLES_ELSEWHERE its 'data' is no pointer but where its values are: their place in the 8
+   groups of 0x80000 samples one after another, and ASSETS_SAMPLE_BOTH for a sound of both screens' groups) */
+#define ASSETS_SAMPLE_BOTH  0x80000000u
+#define ASSETS_SAMPLE_PLACE 0x003FFFFFu
 
 /* The name of the WAV the sound 'number' (0-1FF) starts in, with the samples of 'group' (0-7), as sounds.txt and
    groups.txt name it ("speech/goal"): a port's mix by what is sampled (OutRunners' console: SOUND's MUSIC, EFFECTS

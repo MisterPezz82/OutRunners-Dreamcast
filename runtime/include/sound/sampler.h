@@ -70,6 +70,12 @@ void sampler_tremolo(unsigned voice, uint8_t depth);
 void sampler_start(unsigned voice);
 void sampler_stop(unsigned voice);
 
+#ifdef SOUND_SAMPLER_PLAYS
+/* (a port's sampler that sounds by itself: the groups of samples the screens' sets now pick, before the voices' samples
+   are swapped for theirs) */
+void sampler_sets(uint8_t screen_1, uint8_t screen_2);
+#endif
+
 /* The next 'count' samples, left and right, between -32768 and 32767 */
 void sampler_render(int32_t *samples, size_t count);
 

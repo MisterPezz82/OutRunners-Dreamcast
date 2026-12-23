@@ -17,6 +17,7 @@
 #ifndef VIDEO_LAYER_H
 #define VIDEO_LAYER_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "s32/machine.h"
@@ -29,7 +30,19 @@ struct video_layer
 	_Alignas(16) uint8_t sprite_ram[S32_SPRITE_RAM_SIZE];
 };
 
+#ifdef VIDEO_LAYER_ON_BOARD
+/* (a little-endian port short of time and memory, the Dreamcast: the layer's memories are the board's own, which lie the
+   same way, so that nothing is copied at VBLANK or for the sprite list and 256 KB are not kept twice; the text layer's
+   cells, struct text_cell, are the chip's halfwords bit for bit there) */
+#if S32_HOST_BIG_ENDIAN
+#error "VIDEO_LAYER_ON_BOARD: a little-endian processor's"
+#endif
+_Static_assert(offsetof(s32_machine, sprite_ram) == offsetof(s32_machine, video_ram) + S32_VIDEO_RAM_SIZE
+	&& offsetof(s32_machine, video_ram) % 16 == 0, "the board's memories lie as the layer's");
+#define video_layer (*(struct video_layer *)(void *)s32_board.video_ram)
+#else
 extern struct video_layer video_layer;
+#endif
 
 /* The PC's back-end. video_layer_start: the layer as the board powers on (its memories' power-on contents);
    video_layer_show: the layer's memories into the board's, at the moments its devices read them (VBLANK, before

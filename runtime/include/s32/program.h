@@ -26,6 +26,9 @@ extern "C" {
 /* Puts the program in its power-on state; the board is set up apart (s32_init) */
 void program_reset(void);
 
+/* Before s32_init, in a build whose board has no memories of its own (S32_MEMORIES_GIVEN): the game's */
+void program_memories(void);
+
 /* The reset button (a script's 'reset'): the processor and the program's tasks as at power-on, the work
    RAM as it is, the frames counted on; after program_stop, and before s32_reset and program_run */
 void program_reset_cpu(void);

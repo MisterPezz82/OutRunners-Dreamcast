@@ -2,7 +2,7 @@
 """Sample bank for the Dreamcast's AICA from the MultiPCM sample ROM (pcm.bin, 8-bit signed).
 
 The fixed first MiB of the ROM (always visible to the chip) becomes AICA 4-bit ADPCM, one stream per
-distinct sample start in the headers (ADPCM decodes only from a stream's start). The banked 512 KiB
+distinct sample start of the sounds (ADPCM decodes only from a stream's start). The banked 512 KiB
 pages stay 8-bit and are loaded into sound RAM when the game switches banks (not made here).
 
 Encoder: closed-loop Yamaha/AICA ADPCM, decoding exactly as the AICA does (MAME aica.cpp: low nibble
@@ -10,7 +10,7 @@ first, diff = (2n+1)*step/8, step multipliers 230/307/409/512/614 over 256, step
 step 127, no high-pass).
 Outputs: aica_fixed.bin (streams), aica_index.bin (little-endian u32 triples: chip start address,
 byte offset in aica_fixed.bin, length in samples), and an SNR report.
-Usage: make_aica_pcm.py pcm.bin out_dir
+Usage: make_aica_pcm.py pcm.bin out_dir (split_pack.py's pcm.bin, its sounds.bin beside it)
 """
 import math, os, struct, subprocess, sys
 
@@ -55,16 +55,12 @@ def encode(samples):
 def main():
     rom = open(sys.argv[1], 'rb').read()
     out_dir = sys.argv[2]
+    # the sounds of both screens (tools/dreamcast/split_pack.py's sounds.bin): their samples are in the first MiB
     starts = {}
-    for i in range(512):
-        h = rom[i * 12:i * 12 + 12]
-        start = (h[0] << 16 | h[1] << 8 | h[2]) & 0x3fffff
-        end = 0x10000 - (h[5] << 8 | h[6])
-        if start == 0 and end == 0x10000:
-            continue
-        chip = start & 0x1fffff
-        if chip < 0x100000:
-            starts[chip] = max(starts.get(chip, 0), min(end, 0xffff))
+    sounds = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), 'sounds.bin'), 'rb').read()
+    for place, length, both in struct.iter_unpack('<III', sounds):
+        if both and length:
+            starts[place] = max(starts.get(place, 0), min(length, 0xffff))
     bank = bytearray()
     index = bytearray()
     sig = noise = 0.0

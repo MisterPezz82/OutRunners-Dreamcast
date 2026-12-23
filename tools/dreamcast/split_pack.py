@@ -1,157 +1,126 @@
 # SPDX-License-Identifier: BSD-3-Clause
-import sys, struct, hashlib, json
+"""The Dreamcast disc's files from the game's assets pack (runtime/src/assets_pack.c, version 2):
+core.assets  the pack without its graphics and samples (their names, lengths and places stay), as the game
+             built with ASSETS_SAMPLES_ELSEWHERE and ASSETS_LAYOUT_APART reads it
+core.layout  the pieces' links and how their values lie, which only the loader reads and lets go
+tiles.bin    the 32768 tiles, 256 pens each; sprites.bin, the sprite ROM's 16 MiB of words
+pcm.bin      the 8 groups of 0x80000 samples one after another, signed 8-bit, -1 where no sample lies
+sounds.bin   the 512 sounds: u32 place, u32 length, u32 whether it is both screens' (make_aica_pcm.py's)
+Usage: split_pack.py PACK OUTPUT_FOLDER"""
+import hashlib, json, struct, sys
 from pathlib import Path
 
-def fail(msg):
-    print(f"Error: {msg}", file=sys.stderr)
-    sys.exit(1)
+GROUPS, GROUP_SIZE, NAME = 8, 0x80000, 128
 
-def read_u32(data, offset):
-    if offset + 4 > len(data): fail("Truncated u32")
-    return struct.unpack_from('<I', data, offset)[0]
 
-def read_bytes(data, offset, length):
-    if offset + length > len(data): fail("Truncated data")
-    return data[offset:offset+length]
+def fail(message):
+    raise SystemExit(f'Error: {message}')
+
+
+class Reader:
+    def __init__(self, data):
+        self.data, self.at = data, 0
+
+    def bytes(self, size):
+        """'size' bytes; the padding to 4 after them passed over"""
+        end = self.at + size + (4 - size % 4) % 4
+        if end > len(self.data):
+            fail('the pack is cut short')
+        found = self.data[self.at:self.at + size]
+        self.at = end
+        return found
+
+    def u32(self, most=0xFFFFFFFF):
+        value = struct.unpack('<I', self.bytes(4))[0]
+        if value > most:
+            fail('a count or a size is too large')
+        return value
+
 
 def main():
-    if len(sys.argv) != 3: fail("Usage: split_pack.py <input> <output_dir>")
-    input_path = Path(sys.argv[1])
-    output_dir = Path(sys.argv[2])
-    
-    if not input_path.is_file(): fail("Input not found")
-    if output_dir.exists(): fail("Output directory exists")
+    if len(sys.argv) != 3:
+        fail('Usage: split_pack.py PACK OUTPUT_FOLDER')
+    source, out = Path(sys.argv[1]), Path(sys.argv[2])
+    if not source.is_file():
+        fail('no such pack')
+    if out.exists():
+        fail('the output folder exists')
+    data = source.read_bytes()
+    pack = Reader(data)
+    if pack.bytes(4) != b'ORAP':
+        fail('not an assets pack')
+    if pack.u32() != 2:
+        fail('a pack of another version')
+    tables = pack.u32()
+    pack.u32()    # its maker
 
-    data = input_path.read_bytes()
-    if len(data) < 12: fail("File too small")
-    
-    magic = data[:4]
-    if magic != b'ORAP': fail("Bad magic")
-    version = struct.unpack_from('<I', data, 4)[0]
-    table_version = struct.unpack_from('<I', data, 8)[0]
-    if version != 1: fail("Unsupported version")
-
-    offset = 12
-    max_count = 100000
-    
-    # Parse two data regions to advance offset
+    # the programs' data: pieces of (address, size, bytes, links, units), then the sound tables' names
+    core, layout = bytearray(data[:pack.at]), bytearray()
     for _ in range(2):
-        count = read_u32(data, offset); offset += 4
-        if count > max_count: fail("Region count too large")
-        for _ in range(count):
-            addr = read_u32(data, offset); offset += 4
-            length = read_u32(data, offset); offset += 4
-            if length > 10000000: fail("Piece too large")
-            read_bytes(data, offset, length)
-            offset += length
-            pad = (4 - (length % 4)) % 4
-            if pad > 0:
-                read_bytes(data, offset, pad)
-                offset += pad
+        start = pack.at
+        pieces = pack.u32(100000)
+        core += data[start:pack.at]
+        for _ in range(pieces):
+            start = pack.at
+            pack.u32()
+            size = pack.u32(10000000)
+            pack.bytes(size)
+            middle = pack.at
+            pack.bytes(16 * pack.u32(1000000))
+            if pack.u32(1):
+                pack.bytes(size)
+            core += data[start:middle]
+            layout += data[middle:pack.at]
+    start = pack.at
+    for _ in range(pack.u32(100000)):
+        pack.u32()
+        pack.bytes(pack.u32(100000))
+    core += data[start:pack.at]
 
-    core_prefix = data[:offset]
+    present = pack.bytes(4096)
+    tiles = bytearray(b'\x0f') * (32768 * 256)
+    for tile in range(32768):
+        if present[tile >> 3] >> (tile & 7) & 1:
+            tiles[tile * 256:tile * 256 + 256] = pack.bytes(256)
+    sprites = bytearray(b'\xff') * (16 << 20)
+    for _ in range(pack.u32(100000)):
+        first, count = pack.u32(), pack.u32()
+        if first + count > len(sprites) // 4:
+            fail('a sprite block lies past the sprites')
+        sprites[first * 4:(first + count) * 4] = pack.bytes(count * 4)
+    core += bytes(4096) + struct.pack('<I', 0)
 
-    # Media: Tile Bitmap
-    if offset + 4096 > len(data): fail("Missing tile bitmap")
-    tile_bitmap = data[offset:offset+4096]
-    offset += 4096
-    
-    # Tiles
-    tiles = bytearray(8 * 1024 * 1024) # 8MiB
-    tiles[:] = b'\x0f' * len(tiles)
-    for i in range(32768):
-        if (tile_bitmap[i // 8] >> (i % 8)) & 1:
-            tile_data = read_bytes(data, offset, 256)
-            offset += 256
-            tiles[i*256:(i+1)*256] = tile_data
+    wavs = []
+    count = pack.u32(100000)
+    core += struct.pack('<I', count)
+    for _ in range(count):
+        name = pack.bytes(NAME)
+        length = pack.u32(10000000)
+        wavs.append(pack.bytes(length))
+        core += name + struct.pack('<I', length)
+    rest = pack.at
+    pcm = bytearray(b'\xff') * (GROUPS * GROUP_SIZE)
+    places = [(pack.u32(), pack.u32(len(wavs) - 1)) for _ in range(pack.u32(100000))]
+    for place, wav in places:
+        # (a sample ends where the ROM's groups do)
+        part = wavs[wav][:max(0, len(pcm) - place)]
+        pcm[place:place + len(part)] = part
+    sounds = bytearray()
+    for _ in range(512):
+        length, _loop, place = pack.u32(), pack.u32(), pack.u32()
+        sounds += struct.pack('<III', place, length, 1 if pack.bytes(9)[8] else 0)
+    if pack.at != len(data):
+        fail('bytes left over at the end of the pack')
+    core += data[rest:]
 
-    # Sprites
-    sprite_count = read_u32(data, offset); offset += 4
-    if sprite_count > max_count: fail("Sprite count too large")
-    sprites = bytearray(16 * 1024 * 1024) # 16MiB
-    sprites[:] = b'\xff' * len(sprites)
-    for _ in range(sprite_count):
-        first_word = read_u32(data, offset); offset += 4
-        word_count = read_u32(data, offset); offset += 4
-        
-        # Validate bounds before reading
-        if first_word + word_count > 4194304: fail("Sprite block out of bounds")
-        
-        block_data = read_bytes(data, offset, word_count * 4)
-        offset += word_count * 4
-        pad = (4 - ((word_count * 4) % 4)) % 4
-        if pad > 0:
-            read_bytes(data, offset, pad)
-            offset += pad
-        
-        start_byte = first_word * 4
-        end_byte = start_byte + len(block_data)
-        if end_byte > len(sprites): fail("Sprite out of bounds")
-        sprites[start_byte:end_byte] = block_data
+    out.mkdir(parents=True)
+    about = {'tables_version': tables, 'note': 'made from the player\'s own ROM set: not to be shared', 'files': {}}
+    for name, content in (('core.assets', core), ('core.layout', layout), ('tiles.bin', tiles), ('sprites.bin', sprites), ('pcm.bin', pcm),
+                          ('sounds.bin', sounds)):
+        (out / name).write_bytes(content)
+        about['files'][name] = {'size': len(content), 'sha256': hashlib.sha256(content).hexdigest()}
+    (out / 'metadata.json').write_text(json.dumps(about, indent=2))
 
-    # PCM Header
-    if offset + 6144 > len(data): fail("Missing PCM header")
-    pcm_header = data[offset:offset+6144]
-    offset += 6144
-
-    # PCM Blocks
-    pcm_count = read_u32(data, offset); offset += 4
-    if pcm_count > max_count: fail("PCM count too large")
-    pcm = bytearray(4 * 1024 * 1024) # 4MiB
-    pcm[:] = b'\xff' * len(pcm)
-    for _ in range(pcm_count):
-        p_offset = read_u32(data, offset); offset += 4
-        p_length = read_u32(data, offset); offset += 4
-        if p_length > 10000000: fail("PCM block too large")
-        p_data = read_bytes(data, offset, p_length)
-        offset += p_length
-        pad = (4 - (p_length % 4)) % 4
-        if pad > 0:
-            read_bytes(data, offset, pad)
-            offset += pad
-        
-        if p_offset + p_length > len(pcm): fail("PCM out of bounds")
-        pcm[p_offset:p_offset+p_length] = p_data
-
-    if offset != len(data): fail("Trailing bytes in input")
-
-    # Apply PCM Header LAST
-    pcm[0:6144] = pcm_header
-
-    # Build core.assets
-    # core_prefix preserves ALL original bytes including counts/padding
-    core_assets = core_prefix + b'\x00' * 4096 + struct.pack('<I', 0) + pcm_header + struct.pack('<I', 0)
-
-    # Create Output
-    output_dir.mkdir(parents=True)
-    
-    def write_file(name, content):
-        p = output_dir / name
-        p.write_bytes(content)
-        return p
-
-    files = {
-        'core.assets': core_assets,
-        'tiles.bin': bytes(tiles),
-        'sprites.bin': bytes(sprites),
-        'pcm.bin': bytes(pcm)
-    }
-
-    metadata = {
-        "input_tableversion": table_version,
-        "note": "private assets extracted from user ROM; do not distribute",
-        "files": {}
-    }
-
-    for name, content in files.items():
-        p = write_file(name, content)
-        sha256 = hashlib.sha256(content).hexdigest()
-        metadata["files"][name] = {
-            "size": len(content),
-            "sha256": sha256
-        }
-
-    (output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2))
 
 if __name__ == '__main__':
     main()

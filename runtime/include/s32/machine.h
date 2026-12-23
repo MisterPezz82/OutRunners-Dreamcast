@@ -143,6 +143,9 @@ typedef struct s32_machine
 	uint8_t *work_ram;                              /* S32_WORK_RAM_SIZE bytes: the state of the world the
 	                                                  program runs (the game's, runtime/src/game.c), or the
 	                                                  board's own; s32_init keeps it and clears it */
+#ifdef VIDEO_LAYER_ON_BOARD    /* (video/layer.h) */
+	_Alignas(16)
+#endif
 	uint8_t video_ram[S32_VIDEO_RAM_SIZE];          /* 16-bit words, little endian */
 	uint8_t sprite_ram[S32_SPRITE_RAM_SIZE];        /* 16-bit words, little endian */
 	uint16_t palette[S32_SCREENS][S32_PALETTE_ENTRIES];    /* stored as xBBBBBGGGGGRRRRR */

@@ -4,11 +4,10 @@
 #include <dc/biosfont.h>
 #include <game/assets.h>
 #include <s32/machine.h>
-#include <s32/multipcm.h>
 #include <s32/program.h>
 #include <s32/video.h>
 #include <s32/workers.h>
-#include <sound/chips.h>
+#include <sound/output.h>
 #include "stream_media.h"
 #include "dc_port.h"
 #include "aica_pcm.h"
@@ -144,12 +143,10 @@ static void options_apply(void) {
     dc_fps_on = console_window_settings.fps;
     dc_screen_position(console_window_settings.screen_x, console_window_settings.screen_y);
     {
-        /* OPTIONS > SOUND's MUSIC, EFFECTS and VOICE: each MultiPCM sample's category gain, on the AICA's level
-           (the YM3438's gain is the PC's mix alone: OutRunners never sounds it) */
-        double fm;
-        int32_t pcm[MULTIPCM_CATEGORIES];
-        console_sound_gains(&fm, pcm);
-        dc_aica_set_category_gains(pcm);
+        /* OPTIONS > SOUND's MUSIC, EFFECTS and VOICE: each sound's category gain, on its voice's level */
+        int32_t gains[SOUND_CATEGORIES];
+        console_sound_gains(gains);
+        sound_set_gains(gains);
     }
 }
 
@@ -260,11 +257,9 @@ static void console_frame(void) {
     {
         /* 2 PLAYERS: both screens drawn (the right one's sprites decoded from the next list on), and each
            seat's effects on its own side (player 1 left), player 1's music alone in the middle */
-        extern bool dc_aica_cabinet_pan, sound_seats_split;
         const bool both = console_both_screens();
         dl_set_screens(both ? 2 : 1);
-        dc_aica_cabinet_pan = both;
-        sound_seats_split = both;    /* (one song: player 1's, in the middle; midi.c) */
+        sound_join_sides(!both);    /* (apart, one song all the same: player 1's, in the middle; aica_pcm.c) */
 #ifndef DC_NO_VMU
         if (both) dc_vmu_ghost_release();    /* (the memory for the second screen's road) */
 #endif
@@ -402,8 +397,8 @@ static void frame_callback(void) {
         s32_board.time_passes(s32_board.cycles);
     }
     dc_where = 'S';
-    sound_chips_end_frame(s32_board.cycles);
-    dc_aica_pcm_frame(sound_chips_multipcm());
+    sound_end_frame(s32_board.cycles);
+    dc_aica_pcm_frame();
     const uint64_t sound_us = timer_us_gettime64() - t;
 #ifndef DC_PVR
     dc_present_frame();
@@ -529,6 +524,7 @@ int main(int argc, char **argv) {
     s32_board.frame_timing = true;
     dc_boot_stage = 3;
     dc_status("3/8 - resetting board");
+    program_memories();    /* (the work RAM and the rest are the game's own from the start) */
     s32_init(NULL);
 
     static const s32_graphics graphics = {
@@ -556,31 +552,24 @@ int main(int argc, char **argv) {
     s32_workers_start(0);
 
     dc_media_probe_heap();
-    s32_board.sound_at = assets_sound_data;
-    s32_board.sound_byte_at = assets_sound_byte;
-    s32_board.pcm_at = dc_media_pcm_byte;
     dc_boot_stage = 5;
-    dc_status("5/8 - attaching sound chips");
-    sound_chips_attach();
-#ifdef ORUNNERS_CONSOLE
-    sound_chips_set_categories(console_sample_category);    /* (each sample's category, for SOUND's mix) */
-#endif
+    dc_status("5/8 - loading the samples");
     {
-        /* the MultiPCM on the AICA (aica_pcm.c); without it the game runs silent */
+        /* the game's samples on the AICA (aica_pcm.c, the sound layer's sampler); without it the game runs silent */
         const int aica = dc_aica_pcm_start("/cd/assets");
-        if (aica == 0)
-            sound_chips_pcm_observer = dc_aica_pcm_written;
-        else
-            fprintf(stderr, "AICA sample setup failed (%d): no sample sound\n", aica);
+        if (aica != 0) fprintf(stderr, "AICA sample setup failed (%d): no sample sound\n", aica);
     }
     dc_boot_stage = 6;
-    dc_status("6/8 - attaching sound CPU");
-    sound_cpu_attach();
+    dc_status("6/8 - opening the sound");
+    game_sound_open();
+    sound_join_sides(true);
+#ifdef ORUNNERS_CONSOLE
+    sound_set_categories(console_sample_category);    /* (each sound's category, for SOUND's mix) */
+#endif
     {
-        /* (no state hash or dump at a frame's end here: the game's variables are not copied into the work RAM's
-           image and back each frame, runtime/src/game.c) */
-        extern bool world_project_at_frame_end;
-        world_project_at_frame_end = false;
+        /* (nothing here checks the game's state: its hash is not worked out each frame, runtime/src/game.c) */
+        extern bool game_hash_at_frame_end;
+        game_hash_at_frame_end = false;
     }
 #ifdef ORUNNERS_CONSOLE
     options_to_save();    /* (the defaults, for a VMU without them) */

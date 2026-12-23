@@ -45,7 +45,18 @@ typedef struct
 {
 	const uint8_t *at;
 	const uint8_t *end;
+#ifdef ASSETS_LAYOUT_APART
+	/* (a port short of memory, the Dreamcast: how the pieces' values lie and the links they hold, which the loader alone
+	   reads, are in a file of their own beside the pack, core.layout (tools/dreamcast/split_pack.py), let go once
+	   the assets are loaded: assets_layout_done) */
+	const uint8_t *layout_at;
+	const uint8_t *layout_end;
+#endif
 } pack_reader;
+
+#ifdef ASSETS_LAYOUT_APART
+void assets_layout_done(void);
+#endif
 
 /* The pack's head (assets_pack.c): its version and the tables', and its maker's (0, or the first run's
    game_assets_version) */

@@ -5,12 +5,11 @@
  * (tiles4.z, sprites.z: tools/dreamcast/pack_compressed.py) and unpacked a page at a time into small
  * caches of recently used pages. Nothing is read from the disc while playing: a missing page costs a
  * predictable unpack (runtime/src/inflate.c) instead of a disc read, whose time on real hardware (GDEMU
- * included) is neither short nor predictable. The PCM samples alone are still read from the disc (a
- * small cache of pcm.bin; the AICA's sample banks have their own loader, aica_pcm.c).
+ * included) is neither short nor predictable. The samples alone are still read from the disc: the groups
+ * of them the AICA plays from have their own loader (aica_pcm.c).
  */
 
 #include "stream_media.h"
-#include "page_cache.h"
 #include "../../runtime/src/inflate.h"
 
 #include <stdio.h>
@@ -44,7 +43,6 @@ typedef struct zmedia
 } zmedia;
 
 static zmedia s_tiles, s_sprites;
-static dc_page_cache *s_pcm_cache = NULL;
 static int s_failed;
 
 /* the whole file, read 64 KiB at a time into a 32-byte aligned buffer (the disc's DMA) */
@@ -221,15 +219,6 @@ void dc_media_pump(void)
 	s_sprite_unpacks_left = SPRITE_UNPACKS_A_FRAME;
 }
 
-/* ---- PCM (still on the disc: rarely read) ---- */
-
-uint8_t dc_media_pcm_byte(uint32_t place)
-{
-	if (s_pcm_cache == NULL) return 0xff;
-	const uint8_t *span = dc_cache_span(s_pcm_cache, place % 4194304u, 1);
-	return span ? span[0] : 0xff;
-}
-
 /* ---- open, close, evidence ---- */
 
 int dc_media_open(const char *folder)
@@ -246,9 +235,6 @@ int dc_media_open(const char *folder)
 	if (zmedia_open(&s_tiles, path, 64, 4) != 0) return -1;
 	snprintf(path, sizeof(path), "%s/sprites.z", folder);
 	if (zmedia_open(&s_sprites, path, 128, 4) != 0) { zmedia_close(&s_tiles); return -1; }
-	snprintf(path, sizeof(path), "%s/pcm.bin", folder);
-	s_pcm_cache = dc_cache_open_assoc(path, 8192, 8, 4);
-	if (!s_pcm_cache) { zmedia_close(&s_tiles); zmedia_close(&s_sprites); return -1; }
 	return 0;
 }
 
@@ -256,18 +242,16 @@ void dc_media_close(void)
 {
 	zmedia_close(&s_tiles);
 	zmedia_close(&s_sprites);
-	if (s_pcm_cache) { dc_cache_close(s_pcm_cache); s_pcm_cache = NULL; }
 }
 
 size_t dc_media_cache_bytes(void)
 {
-	return (size_t)s_tiles.slots * s_tiles.page_size + (size_t)s_sprites.slots * s_sprites.page_size +
-		(s_pcm_cache ? dc_cache_bytes(s_pcm_cache) : 0);
+	return (size_t)s_tiles.slots * s_tiles.page_size + (size_t)s_sprites.slots * s_sprites.page_size;
 }
 
 int dc_media_failed(void)
 {
-	return !s_tiles.file || !s_sprites.file || !s_pcm_cache || s_failed || dc_cache_failed(s_pcm_cache);
+	return !s_tiles.file || !s_sprites.file || s_failed;
 }
 
 /* Debug evidence for the Flycast capture: tile and sprite page unpacks, PCM page misses */
@@ -277,7 +261,6 @@ void dc_media_update_stats(void)
 {
 	dc_media_misses[0] = s_tiles.unpacks;
 	dc_media_misses[1] = s_sprites.unpacks;
-	if (s_pcm_cache) dc_media_misses[2] = (uint32_t)dc_cache_misses(s_pcm_cache);
 }
 
 uint32_t dc_media_tile_unpacks(void)    /* (tile pages inflated so far: the overlay's Z, a window's worth) */

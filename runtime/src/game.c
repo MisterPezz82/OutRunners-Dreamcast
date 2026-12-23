@@ -1006,6 +1006,14 @@ void divux_pair(uint32_t divisor, uint32_t *low, uint32_t *high)
 
 /* ---- the program as a port runs it (s32/program.h) ---- */
 
+/* The game's memories as the board's before its first s32_init (S32_MEMORIES_GIVEN: a board without its own) */
+void program_memories(void)
+{
+	s32_board.work_ram = (uint8_t *)game;
+	s32_board.shared_ram = (uint8_t *)shared;
+	s32_board.comm_ram = (uint8_t *)link;
+}
+
 void program_reset(void)
 {
 	/* the board's work RAM is the game's state from here on (s32_init left it cleared, as the world is

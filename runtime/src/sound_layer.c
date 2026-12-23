@@ -50,6 +50,7 @@ static struct
 	bool opened;
 } events_log;
 
+#ifndef SOUND_SAMPLER_PLAYS
 static void log_event(const char *name, const unsigned *values, size_t count)
 {
 	if (!events_log.opened)
@@ -72,14 +73,22 @@ static void log_event(const char *name, const unsigned *values, size_t count)
 }
 
 /* An event's line, its arguments' list first (the 0 before them: an event may have none) */
+#else
+#define EVENT(...) ((void)0)
+#endif
+#ifndef SOUND_SAMPLER_PLAYS
 #define EVENT(...) log_event(__func__, (const unsigned[]){ 0, __VA_ARGS__ }, \
                              sizeof((const unsigned[]){ 0, __VA_ARGS__ }) / sizeof(unsigned))
+#endif
 
 /* ---- the voices ---- */
 
 /* The sound up to 'time' made */
 static void play_until(uint64_t time)
 {
+#ifdef SOUND_SAMPLER_PLAYS
+	(void)time;    /* (a port's sampler that sounds by itself, the Dreamcast's sound chip: nothing is made here) */
+#else
 	const uint64_t due = (time + SAMPLE_PERIOD - 1) / SAMPLE_PERIOD - output.first;
 
 	if (due <= output.count)
@@ -95,6 +104,7 @@ static void play_until(uint64_t time)
 	}
 	sampler_render(&output.samples[output.count * 2], (size_t)due - output.count);
 	output.count = (size_t)due;
+#endif
 }
 
 /* What an event does to the voices starts at its time */
@@ -145,6 +155,9 @@ static void choose_sets(uint8_t by_screen)
 {
 	sets[0] = by_screen & 7u;
 	sets[1] = (by_screen >> 3) & 7u;
+#ifdef SOUND_SAMPLER_PLAYS
+	sampler_sets(sets[0], sets[1]);
+#endif
 	/* (a voice that sounds goes on with the same number of the new set) */
 	for (unsigned voice = 0; voice < SAMPLER_VOICES; voice++)
 		if (playing[voice].chosen)
@@ -343,6 +356,12 @@ void synth_note_off(uint8_t voice)
 
 /* ---- what comes out ---- */
 
+#ifdef SOUND_SAMPLER_PLAYS
+void sound_end_frame(uint64_t time) { (void)time; }
+const int16_t *sound_frame_mix(size_t *frames) { if (frames) *frames = 0; return NULL; }
+uint32_t sound_mix_rate(void) { return SAMPLER_RATE; }
+uint64_t sound_frame_hash(void) { return 0; }
+#else
 static int16_t clamp16(double value)
 {
 	return (int16_t)(value < -32768.0 ? -32768.0 : (value > 32767.0 ? 32767.0 : value));
@@ -393,3 +412,4 @@ uint64_t sound_frame_hash(void)
 {
 	return output.hash;
 }
+#endif

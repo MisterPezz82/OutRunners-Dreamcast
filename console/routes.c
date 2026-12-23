@@ -93,8 +93,13 @@ enum
 	ROUTE_FULL
 };
 
+#ifdef ORUNNERS_ROUTES_SMALL    /* (short of memory, the Dreamcast: both routes take 2869 and 1568 of them) */
+#define COURSE_ENTRIES      3072
+#define STREAM_ENTRIES      1792
+#else
 #define COURSE_ENTRIES      24576        /* the routes' course records, at most (both routes' 31 stages and roads) */
 #define STREAM_ENTRIES      2048         /* and their stream records */
+#endif
 
 typedef struct
 {

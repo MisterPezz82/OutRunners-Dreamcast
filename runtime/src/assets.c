@@ -2249,6 +2249,13 @@ int assets_pack_write_data(FILE *output)
 
 int assets_pack_read_data(pack_reader *reader)
 {
+#ifdef ASSETS_LAYOUT_APART
+	pack_reader layout_reader = { reader->layout_at, reader->layout_end, NULL, NULL };
+	pack_reader *const layout = &layout_reader;
+#else
+	pack_reader *const layout = reader;
+#endif
+
 	for (int which = 0; which < 2; which++)
 	{
 		data_region *region = which ? &sound : &program;
@@ -2265,7 +2272,7 @@ int assets_pack_read_data(pack_reader *reader)
 			uint32_t links, units;
 
 			if (!pack_get32(reader, &each->address) || !pack_get32(reader, &each->size)
-				|| !(each->data = (uint8_t *)pack_get_bytes(reader, each->size)) || !pack_get32(reader, &links)
+				|| !(each->data = (uint8_t *)pack_get_bytes(reader, each->size)) || !pack_get32(layout, &links)
 				|| (links && !(each->links = calloc(links, sizeof(*each->links)))))
 				return 0;
 			each->link_count = links;
@@ -2274,14 +2281,14 @@ int assets_pack_read_data(pack_reader *reader)
 				piece_link *made = &each->links[link];
 				uint32_t what, of;
 
-				if (!pack_get32(reader, &made->at) || !pack_get32(reader, &what) || !pack_get32(reader, &of)
-					|| !pack_get32(reader, &made->value))
+				if (!pack_get32(layout, &made->at) || !pack_get32(layout, &what) || !pack_get32(layout, &of)
+					|| !pack_get32(layout, &made->value))
 					return 0;
 				made->what = (link_what)what;
 				made->of = of;
 			}
-			if (!pack_get32(reader, &units) || units > 1u
-				|| (units && !(each->units = (uint8_t *)(uintptr_t)pack_get_bytes(reader, each->size))))
+			if (!pack_get32(layout, &units) || units > 1u
+				|| (units && !(each->units = (uint8_t *)(uintptr_t)pack_get_bytes(layout, each->size))))
 				return 0;
 			/* The piece's bytes lined up as the board has them, its address and its place in memory alike
 			   modulo 4: the pack holds them wherever the headers before them left them, and the game reads
@@ -2323,8 +2330,50 @@ int assets_pack_read_data(pack_reader *reader)
 	return 1;
 }
 
+#ifdef ASSETS_LAYOUT_APART
+/* The loader is done (assets_finish): the pieces' links and the layout's bytes, which nothing else reads, are let go */
+void assets_layout_done(void)
+{
+	data_region *const regions[] = { &program, &sound };
+
+	for (int which = 0; which < 2; which++)
+		for (size_t index = 0; index < regions[which]->count; index++)
+		{
+			free(regions[which]->pieces[index].links);
+			regions[which]->pieces[index].links = NULL;
+			regions[which]->pieces[index].link_count = 0;
+			regions[which]->pieces[index].units = NULL;
+		}
+	/* ... and what says where each native record came from: rom_view makes no more, and nothing but the state's hash
+	   asks for a record's address (counted over whole races: never) */
+	for (size_t index = 0; index < stream_count; index++)
+	{
+		free(streams[index].places);
+		free(streams[index].cases);
+	}
+	for (size_t index = 0; index < closed_count; index++)
+	{
+		free(closed_streams[index].places);
+		free(closed_streams[index].offsets);
+	}
+	free(streams);
+	free(closed_streams);
+	free(runs);
+	free(links_made);
+	streams = NULL;
+	closed_streams = NULL;
+	runs = NULL;
+	links_made = NULL;
+	stream_count = stream_room = closed_count = closed_room = run_count = run_room = 0;
+}
+#endif
+
 const char *assets_load(const char *folder)
 {
+#ifdef ASSETS_LAYOUT_APART    /* (a pack alone: what reads the assets' texts, and its 460 KB, are left out) */
+	(void)folder;
+	return "this build reads a pack";
+#else
 	assets_problem[0] = 0;
 	if (!read_region(folder, &program) || !read_region(folder, &sound))
 	{
@@ -2335,6 +2384,7 @@ const char *assets_load(const char *folder)
 	if (!assets_read_tilesets(folder) || !assets_read_sprites(folder) || !assets_read_samples(folder))
 		return assets_problem;
 	return assets_finish();
+#endif
 }
 
 const char *assets_finish(void)

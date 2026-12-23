@@ -33,6 +33,12 @@ bool console_network_start_pending(void) { return false; }
 int console_network_take_start(void) { return 0; }
 const char *console_network_problem(void) { return NULL; }
 void console_network_problem_seen(void) {}
+void console_network_cars_started(void) {}
+bool console_network_room_coded(int room) { (void)room; return false; }
+void console_network_choose_room(int room) { (void)room; }
+void console_network_join_chosen(const char *code) { (void)code; }
+const char *console_network_code_letters(void) { return "A"; }
+bool console_network_code(char code[CONSOLE_ROOM_CODE_LENGTH + 1]) { code[0] = 0; return false; }
 void console_network_describe(char *text, size_t size) { if (size) text[0] = 0; }
 
 void link_receive_records(void) { original_link_receive_records(); }

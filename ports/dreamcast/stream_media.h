@@ -13,7 +13,6 @@ int dc_media_open(const char *folder);
 void dc_media_close(void);
 const uint8_t* dc_media_tile(uint32_t tile);
 uint32_t dc_media_sprite_word(uint32_t word);
-uint8_t dc_media_pcm_byte(uint32_t place);
 size_t dc_media_cache_bytes(void);
 int dc_media_failed(void);
 #include <stdbool.h>

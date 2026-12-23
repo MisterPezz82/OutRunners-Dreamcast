@@ -25,7 +25,7 @@ LIB_PATH := $(BUILD)/$(LIB_NAME)
 
 # Runtime components to compile
 # Note: 'tasks' is excluded because runtime/src/tasks.c requires unavailable ucontext.h.
-RUNTIME_NAMES := machine io script sound ym3438 memory_census video multipcm sound_chips
+RUNTIME_NAMES := machine io script video_layer
 
 # Object files for runtime components
 RUNTIME_OBJS := $(addprefix $(OBJ_DIR)/, $(addsuffix .o, $(RUNTIME_NAMES)))
@@ -39,14 +39,15 @@ AR := $(KOS_AR)
 
 # Flags
 CFLAGS := -std=gnu11 -Wall -Wextra -fno-strict-aliasing -ffunction-sections -fdata-sections
-CFLAGS += -I$(ROOT)/runtime/include
+CFLAGS += -I$(ROOT)/runtime/include -I$(ROOT)/src/sound
 CFLAGS += $(KOS_CFLAGS)
 # Retain strict game arithmetic
 CFLAGS += -fno-fast-math
-# No sound output yet: the sound program, chip registers and timers run, samples are not made
-# (runtime/src/sound_chips.c; host-verified identical game and sound board state). Remove when the
-# AICA output exists.
-CFLAGS += -DS32_SOUND_SILENT
+# The sound: the sound program and its layer are the game's C; the sampler they play on is the AICA (aica_pcm.c in
+# place of runtime/src/sampler.c), the samples' values in its memory and on the disc, not in the pack
+CFLAGS += -DSOUND_SAMPLER_PLAYS -DASSETS_SAMPLES_ELSEWHERE -DASSETS_LAYOUT_APART
+# The video layer's memories are the board's own: nothing copied each frame (runtime/include/video/layer.h)
+CFLAGS += -DVIDEO_LAYER_ON_BOARD -DS32_MEMORIES_GIVEN -DORUNNERS_ROUTES_SMALL
 # render_emit: a frame stops building sprite textures 4 ms into its work (the rest wait a frame)
 CFLAGS += -DRT_BUILD_US=4000
 # Test images only (not a release): the stats overlay, hidden until X + Y, and the test switches
@@ -58,7 +59,7 @@ CFLAGS += -DRT_BUILD_US=4000
 # drawlist.c's, not the software video's.
 # (Changing these needs a clean build: the game's own sources read ORUNNERS_CONSOLE.)
 CFLAGS += -DORUNNERS_CONSOLE -DORUNNERS_HANDHELD -DORUNNERS_TWO_PLAYERS -DORUNNERS_SYSTEM_EXIT -DORUNNERS_NO_NETWORK -DORUNNERS_GHOST_PACKED
-CFLAGS += -DS32_VIDEO_EXTRA_ELSEWHERE '-DORUNNERS_VERSION="0.5.2 DC"' -DORUNNERS_SCREEN_POSITION -I$(ROOT)/console -I$(ROOT)/src
+CFLAGS += -DS32_VIDEO_EXTRA_ELSEWHERE '-DORUNNERS_VERSION="0.6.0 DC"' -DORUNNERS_SCREEN_POSITION -I$(ROOT)/console -I$(ROOT)/src
 
 # Dependency generation flags
 DEPFLAGS = -MMD -MP
@@ -129,11 +130,12 @@ GAME_OBJ_DIR := $(BUILD)/game
 SOUND_OBJ_DIR := $(BUILD)/sound
 
 # Runtime glue components for game
-GAME_GLUE_NAMES := game assets assets_media assets_midi assets_pack json png inflate
+GAME_GLUE_NAMES := game assets assets_media assets_midi assets_pack game_sound game_tests video_devices devices \
+	layer_memories json png inflate
 GAME_GLUE_OBJS := $(addprefix $(OBJ_DIR)/, $(addsuffix .o, $(GAME_GLUE_NAMES)))
 
-# Sound CPU component
-SOUND_CPU_OBJ := $(OBJ_DIR)/sound_cpu.o
+# The sound program's schedule, its requests and its layer (the sampler: aica_pcm.c)
+SOUND_GLUE_OBJS := $(addprefix $(OBJ_DIR)/, $(addsuffix .o, sound_program sound_schedule sound_requests sound_layer))
 
 # List all game source files (excluding sound)
 # Using wildcard for one level deep as per project structure
@@ -170,8 +172,8 @@ $(BUILD)/console/%.o: $(ROOT)/console/%.c
 # Objects for game library: game code + glue
 GAME_LIB_OBJS := $(GAME_OBJS) $(GAME_GLUE_OBJS) $(CONSOLE_OBJS)
 
-# Objects for sound library: sound code + sound_cpu
-SOUND_LIB_OBJS := $(SOUND_OBJS) $(SOUND_CPU_OBJ)
+# Objects for sound library: sound code + its schedule and layer
+SOUND_LIB_OBJS := $(SOUND_OBJS) $(SOUND_GLUE_OBJS)
 
 # Game check target
 game-check: $(GAME_LIB_PATH) $(SOUND_LIB_PATH)
@@ -191,11 +193,8 @@ $(SOUND_OBJ_DIR)/%.o: $(GAME_SRC_DIR)/sound/%.c
 
 # Compile game glue components (already defined in RUNTIME_OBJS pattern, but ensure they are built)
 # The existing rule $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c handles these if they exist in runtime/src
-# However, the prompt says "Compile game runtime glue: game assets assets_media assets_midi assets_pack json png inflate (runtime/src/*.c)"
+# However, the prompt says "Compile game runtime glue: the names above (runtime/src/*.c)"
 # So they are in runtime/src. The existing rule covers them.
-
-# Compile sound_cpu
-# The existing rule $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c covers this if sound_cpu.c is in runtime/src
 
 # Archive game objects into static library
 $(GAME_LIB_PATH): $(GAME_LIB_OBJS)
@@ -208,7 +207,7 @@ $(SOUND_LIB_PATH): $(SOUND_LIB_OBJS)
 	$(AR) rcs $@ $(SOUND_LIB_OBJS)
 
 PROTO_ELF=$(BUILD)/outrunners-prototype.elf
-PROTO_OBJS=$(BUILD)/main.o $(BUILD)/page_cache.o $(BUILD)/stream_media.o $(BUILD)/input.o $(BUILD)/present.o $(BUILD)/fault_record.o $(BUILD)/aica_pcm.o $(BUILD)/pvr/drawlist.o $(BUILD)/pvr/render_emit.o $(BUILD)/pvr/pvr_backend.o $(BUILD)/pvr/vram_alloc.o $(BUILD)/vmu_save.o $(BUILD)/startup.o $(BUILD)/diag_screen.o
+PROTO_OBJS=$(BUILD)/main.o $(BUILD)/page_cache.o $(BUILD)/stream_media.o $(BUILD)/input.o $(BUILD)/present.o $(BUILD)/fault_record.o $(BUILD)/aica_pcm.o $(BUILD)/pvr/drawlist.o $(BUILD)/pvr/render_emit.o $(BUILD)/pvr/pvr_backend.o $(BUILD)/pvr/vram_alloc.o $(BUILD)/pvr/video_stubs.o $(BUILD)/vmu_save.o $(BUILD)/startup.o $(BUILD)/diag_screen.o
 
 .PHONY: prototype
 prototype: $(PROTO_ELF)
@@ -234,6 +233,6 @@ clean:
 -include $(GAME_OBJS:.o=.d)
 -include $(SOUND_OBJS:.o=.d)
 -include $(GAME_GLUE_OBJS:.o=.d)
--include $(SOUND_CPU_OBJ:.o=.d)
+-include $(SOUND_GLUE_OBJS:.o=.d)
 -include $(PROTO_OBJS:.o=.d)
 -include $(CONSOLE_OBJS:.o=.d)
