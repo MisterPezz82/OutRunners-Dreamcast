@@ -31,13 +31,21 @@ static void unlink_block(uint32_t u, int order)
 
 int va_init(uint32_t bytes)
 {
-	free(nxt); free(prv); free(st);
+	/* (the tables kept from one pool to the next: the first, one player's, is the largest. After 2 PLAYERS the
+	   heap had no block of their size left, and the picture stayed black) */
+	static uint32_t kept;
 	units = bytes >> VA_MIN_ORDER;
 	if (units == 0 || units >= NIL) { units = 0; return -1; }
-	nxt = malloc(units * sizeof(uint16_t));
-	prv = malloc(units * sizeof(uint16_t));
-	st = calloc(units, 1);
-	if (!nxt || !prv || !st) { units = 0; return -1; }
+	if (units > kept)
+	{
+		free(nxt); free(prv); free(st);
+		nxt = malloc(units * sizeof(uint16_t));
+		prv = malloc(units * sizeof(uint16_t));
+		st = malloc(units);
+		kept = nxt && prv && st ? units : 0;
+		if (!kept) { units = 0; return -1; }
+	}
+	memset(st, 0, units);
 	for (int k = 0; k <= VA_MAX_ORDER; k++) heads[k] = NIL;
 	/* the pool as blocks of decreasing size: each starts at a multiple of twice its size, so no block's
 	   buddy is ever a block of its own order in another root */

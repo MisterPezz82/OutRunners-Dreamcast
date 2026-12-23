@@ -783,6 +783,8 @@ static void change_screens(int screens)
 	pvr_wait_render_done();
 	flush_stage(&jobs[0]);
 	flush_stage(&jobs[1]);
+	pt_begin(0, screens == 1);    /* (both sets sent: 2 PLAYERS' parts back to the heap first) */
+	pt_begin(1, screens == 1);
 	pvr_shutdown();
 	pvr_setup(screens);
 	rt_palettes_lost();    /* (the palette memory starts empty again) */
